@@ -167,12 +167,15 @@ def _length_hints(pages: list[PageInfo], layout: list[dict]) -> list[int]:
     return split.apply_length_hints(layout, typical)
 
 
-def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False) -> int:
+def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
+              renamed: tuple[str, str] | None = None) -> int:
     """Nach dem Lernen: offene Dokumente mit den neuen Regeln neu vorschlagen.
 
     Geändert wird nur, was der Nutzer nicht selbst bearbeitet hat und was die Regeln jetzt sicher wissen.
     hints: auch gelernte Seitenzahlen auf unsichere Trennstellen anwenden (nur in Stapeln, aus denen
-    noch nichts abgelegt ist). Liefert die Anzahl geänderter Stapel.
+    noch nichts abgelegt ist). renamed: (alter, neuer) Absender einer Korrektur; Dokumente, die noch den
+    alten Namen zeigen, bekommen den neuen auch dann, wenn die Regeln unsicher sind (z. B. Vorschlag der
+    KI), bleiben aber zur Kontrolle markiert. Liefert die Anzahl geänderter Stapel.
     """
     s = config.load()
     known = archive.known_senders(s.archive_dir)
@@ -208,6 +211,8 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False) -> in
                     if f in d.get("unsure", []):
                         d["unsure"].remove(f)
                     doc_changed = True
+                if renamed and (not r.sender or "sender" in r.unsure) and _follow_rename(d, *renamed, learned):
+                    doc_changed = True
                 if doc_changed and d.get("ki") == "wartet" and not d.get("unsure"):
                     d["ki"] = None  # nichts mehr offen: KI nicht mehr nötig
                 dirty = dirty or doc_changed
@@ -216,6 +221,26 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False) -> in
                 extra = {"layout": b["layout"]} if layout_changed else {}
                 db.update(b["id"], docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]), **extra)
     return changed
+
+
+def _same_name(a: str, b: str) -> bool:
+    return bool(rules._norm(a)) and rules._norm(a) == rules._norm(b)
+
+
+def _follow_rename(d: dict, old: str, new: str, learned: rules.Rules) -> bool:
+    if "sender" in d.get("edited", []) or not _same_name(d.get("sender", ""), old) or _same_name(old, new):
+        return False
+    rule = learned.find(new)
+    values = {"sender": new}
+    if rule and rule.category and "category" not in d.get("edited", []):
+        values["category"] = rule.category
+    d["old_sender"] = d["sender"]  # damit die KI den verworfenen Namen nicht wieder einsetzt
+    for f, v in values.items():
+        d[f] = v
+        d.setdefault("hints", {})[f] = "deine Korrektur"
+        if f not in d.setdefault("unsure", []):
+            d["unsure"].append(f)
+    return True
 
 
 def _ki_count(layout: list[dict], docs: dict[str, dict]) -> int:
@@ -288,6 +313,8 @@ def set_fields(batch_id: int, key: str, values: dict) -> dict:
                 v = str(values[k] or "").strip()
                 if v == doc.get(k, ""):
                     continue
+                if k == "sender" and k not in edited:
+                    doc["old_sender"] = doc.get(k, "")  # Vorschlag vor der Korrektur
                 doc[k] = v
                 if k not in edited:
                     edited.append(k)
@@ -345,7 +372,8 @@ def _learn_from(b: dict, doc: dict, target: Path) -> None:
         rules.save(learned)
         archive_index.add(target, "\n".join(p.text for p in pages))
         examples.add(pages[0].text, doc.get("sender", ""), doc.get("category", ""), doc.get("subject", ""))
-        resuggest(hints=after is not None and after != before)
+        swap = (doc["old_sender"], doc["sender"]) if "sender" in corrected and doc.get("old_sender") else None
+        resuggest(hints=after is not None and after != before, renamed=swap)
         if corrected:
             _ki_again(b["id"])
     except Exception:  # noqa: BLE001
@@ -548,6 +576,8 @@ def ki_step(batch_id: int) -> None:
             new = res.get(f, "")
             if not new or f in d.get("edited", []) or f not in d.get("unsure", []):
                 continue
+            if f == "sender" and _same_name(new, d.get("old_sender", "")):
+                continue                        # diesen Namen hat der Nutzer schon korrigiert
             if new == d.get(f):
                 if d["hints"].get(f) == "KI":
                     continue                    # nur dieselbe Antwort wie beim letzten Mal

@@ -357,7 +357,7 @@ const HINT_LABEL = {
   "bekannter Absender": "bekannter Absender", "KI": "Vorschlag der KI", "von dir": "",
   "Stichwörter": "aus Stichwörtern", "Überschrift": "aus der Überschrift", "teuerster Artikel": "teuerster Artikel",
   "Kassenbon": "Kassenbon", "gelernter Absender": "gelernter Absender", "gelernt": "gelernt",
-  "gelernte Vorlage": "gelernte Betreff-Vorlage",
+  "deine Korrektur": "aus deiner Korrektur", "gelernte Vorlage": "gelernte Betreff-Vorlage",
 };
 
 function hintFor(d, field, filed) {

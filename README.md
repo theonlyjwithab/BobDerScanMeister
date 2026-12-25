@@ -42,6 +42,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 - Nach jeder Ablage bekommen **alle offenen Dokumente** die verbesserten Vorschläge; was du selbst
   geändert hast, bleibt unangetastet. Hast du etwas korrigiert, prüft die KI die noch unsicheren
   Dokumente des Stapels erneut, mit dem eben abgelegten als Beispiel
+- Zeigen andere offene Dokumente denselben falschen Absender, bekommen sie deine Korrektur auch dann, wenn
+  Bob unsicher ist (z. B. bei Vorschlägen der KI). Sie bleiben dann zur Kontrolle markiert
 - Hast du einen Absender erst ein paar Mal unkorrigiert abgelegt und änderst ihn dann, gilt der neue Name
   (bis zu 4 Ablagen; danach änderst du ihn im Regel-Editor)
 - **Regel-Editor** in den Einstellungen: ansehen, umbenennen, Kategorie ändern, Einträge löschen,

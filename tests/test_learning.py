@@ -285,3 +285,38 @@ def test_ki_checks_unsure_docs_again_after_correction(folders, monkeypatch):
     d = db.get(b)["docs"]["1"]
     assert asked[0][1] == 1 and "subject" not in asked[0][0]
     assert "subject" in d["unsure"] and d["hints"]["subject"] == "KI"   # bestätigt sich nicht selbst
+
+
+def test_misread_name_is_the_same_sender(folders):
+    inbox, _ = folders
+    pages = [letter_first_page(n, f"0{i}.02.2025", "Seite 1 von 1") for i, n in
+             enumerate(("Deutsche Telekom GmbH", "Deutsche Te1ekom GmbH", "Deutsche TelekomGmbH", "Volksbank Aalen"), 3)]
+    b = batch_of(inbox, *pages)
+    file_with(b, "0", sender="Telekom", category="Wohnen")
+    docs = db.get(b)["docs"]
+    assert [docs[k]["sender"] for k in "123"] == ["Telekom", "Telekom", "Volksbank Aalen"]
+    r = rules.Rules(senders=[rules.SenderRule("Volksbank Aalen")])
+    assert r.find("Volksbank Ahlen") is None
+
+
+def test_wrong_ki_sender_is_corrected_in_other_docs(folders, monkeypatch):
+    """Kein Absender lesbar, die KI rät überall denselben falschen Namen."""
+    def page(day):
+        return [(400, 200, f"Musterstadt, den {day:02d}.02.2025"), (60, 300, "anbei die Unterlagen zu dem Vorgang."),
+                (60, 320, "Sehr geehrter Herr Mustermann,"), (270, 820, "Seite 1 von 1")]
+    inbox, _ = folders
+    monkeypatch.setattr(service, "ki_active", lambda: True)
+    monkeypatch.setattr(service.ai, "suggest_fields", lambda *a, **k: {
+        "sender": "Falsch AG", "category": "Finanzen", "subject": "Brief"})
+    b = batch_of(inbox, page(3), page(4), page(5))
+    while db.get(b)["ki_pending"]:
+        service.ki_step(b)
+    assert {d["sender"] for d in db.get(b)["docs"].values()} == {"Falsch AG"}
+    service.set_fields(b, "2", {"sender": "Eigener Name"})
+    file_with(b, "0", sender="Richtig", category="Wohnen")
+    while db.get(b)["ki_pending"]:                          # die KI rät erneut dasselbe
+        service.ki_step(b)
+    docs = db.get(b)["docs"]
+    assert docs["1"]["sender"] == "Richtig" and "sender" in docs["1"]["unsure"]
+    assert docs["2"]["sender"] == "Eigener Name"
+    assert rules.load().find("Falsch AG") is None           # Rateversuch der KI wird keine Schreibweise

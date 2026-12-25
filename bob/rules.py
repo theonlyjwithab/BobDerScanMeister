@@ -25,6 +25,7 @@ from bob import config
 ANY_TYPE = "*"           # Vorlage für Dokumente ohne erkannten Dokumenttyp
 ANY_TYPE_MIN_COUNT = 2   # ... gilt erst, wenn sie zweimal gleich gewählt wurde
 ESTABLISHED = 5          # ab so vielen Ablagen übernimmt eine einzelne Korrektur den Absender nicht mehr
+OCR_KEY_MIN = 6          # kürzere Namen müssen genau stimmen
 PAGES_KEEP = 10          # so viele Seitenzahlen je Dokumenttyp merken
 PAGES_MIN = 3            # erst ab so vielen Ablagen ...
 PAGES_SHARE = 0.8        # ... und wenn so viele davon gleich lang waren, gilt eine Länge als typisch
@@ -70,6 +71,12 @@ class Rules:
         for r in self.senders:
             if _norm(r.name) == n or any(_norm(a) == n for a in r.aliases):
                 return r
+        # Texterkennung verwechselt ähnliche Zeichen und verschluckt Leerzeichen ("Te1ekom")
+        k = _ocr_key(name)
+        if len(k) >= OCR_KEY_MIN:
+            for r in self.senders:
+                if any(_ocr_key(a) == k for a in (r.name, *r.aliases)):
+                    return r
         return None
 
     def canonical(self, name: str) -> str:
@@ -184,6 +191,13 @@ class Rules:
 
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", " ", (s or "").lower()).strip()
+
+
+def _ocr_key(s: str) -> str:
+    """Name ohne Leer-/Satzzeichen, leicht verwechselbare Zeichen vereinheitlicht."""
+    k = re.sub(r"[^a-z0-9äöüß|]+", "", (s or "").lower())
+    k = k.translate(str.maketrans("1i|05äöü", "lllosaou"))
+    return k.replace("rn", "m").replace("vv", "w")
 
 
 def extract_identifiers(text: str) -> set[str]:
