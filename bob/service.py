@@ -1,6 +1,7 @@
 """Ablauflogik für Stapel: analysieren, Dokumente aus dem Layout bilden, ablegen, verwerfen."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import os
 import logging
@@ -167,8 +168,49 @@ def _length_hints(pages: list[PageInfo], layout: list[dict]) -> list[int]:
     return split.apply_length_hints(layout, typical)
 
 
+def _session_rules(batches: list[dict]) -> rules.Rules:
+    """Gelernte Regeln plus Korrekturen an noch nicht abgelegten Dokumenten.
+
+    Diese Korrekturen gelten nur vorläufig: gespeichert wird eine Regel erst beim Ablegen. Bis dahin
+    werden sie jedes Mal neu berechnet, eine zurückgenommene Korrektur hinterlässt also nichts.
+    """
+    learned = rules.load()
+    corrected = [(b, d) for b in batches if b["status"] == db.BEREIT for d in b["docs"].values()
+                 if not d.get("filed") and set(FIELDS) & set(d.get("edited", []))]
+    if not corrected:
+        return learned
+    session = copy.deepcopy(learned)
+    for b, d in sorted(corrected, key=lambda x: x[1].get("edited_at", "")):  # die letzte Korrektur gilt
+        edited = d["edited"]
+        if "sender" in d.get("unsure", []):
+            continue  # Absender noch fraglich: nichts daraus ableiten
+        auto = d.get("auto") or {}
+        # Nur selbst Geändertes übernehmen, der Rest ist noch nicht bestätigt
+        final = {"sender": d.get("sender", ""),
+                 "category": d.get("category", "") if "category" in edited else "",
+                 "subject": d.get("subject", "") if "subject" in edited else auto.get("subject", "")}
+        first = PageInfo.from_dict(b["pages"][d["pages"][0]])
+        session.learn(final, auto, rules.extract_identifiers(recognize.letterhead_and_footer_text(first)))
+    return session
+
+
+def _undo_learned(d: dict) -> None:
+    """Früher nachgezogene Felder auf den ursprünglichen Vorschlag zurücksetzen."""
+    for f, old in d.pop("before", {}).items():
+        d[f] = old["value"]
+        hints = d.setdefault("hints", {})
+        if old["hint"] is None:
+            hints.pop(f, None)
+        else:
+            hints[f] = old["hint"]
+        if old["unsure"] and f not in d.setdefault("unsure", []):
+            d["unsure"] = sorted([*d["unsure"], f], key=FIELDS.index)
+        if old["ki"] == "wartet" and d.get("ki") is None and ki_active():
+            d["ki"] = "wartet"
+
+
 def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False) -> int:
-    """Nach dem Lernen: offene Dokumente mit den neuen Regeln neu vorschlagen.
+    """Nach dem Lernen oder einer Korrektur: offene Dokumente mit den neuen Regeln neu vorschlagen.
 
     Geändert wird nur, was der Nutzer nicht selbst bearbeitet hat und was die Regeln jetzt sicher wissen.
     hints: auch gelernte Seitenzahlen auf unsichere Trennstellen anwenden (nur in Stapeln, aus denen
@@ -176,10 +218,11 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False) -> in
     """
     s = config.load()
     known = archive.known_senders(s.archive_dir)
-    learned = rules.load()
     changed = 0
     with _mutex:
-        for b in db.list_batches(include_done=False):
+        batches = db.list_batches(include_done=False)
+        learned = _session_rules(batches)
+        for b in batches:
             if b["status"] != db.BEREIT:
                 continue
             pages = [PageInfo.from_dict(p) for p in b["pages"]]
@@ -198,19 +241,22 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False) -> in
                 except ValueError:
                     year = None
                 r = recognize.recognize([pages[i] for i in d["pages"]], s.categories, known, learned, doc_year=year)
-                doc_changed = False
+                snapshot = copy.deepcopy(d)
+                _undo_learned(d)
                 for f in FIELDS:
                     new = getattr(r, f)
                     if f in d.get("edited", []) or not new or f in r.unsure or new == d.get(f):
                         continue
+                    d.setdefault("before", {})[f] = {
+                        "value": d.get(f, ""), "hint": d.get("hints", {}).get(f),
+                        "unsure": f in d.get("unsure", []), "ki": d.get("ki")}
                     d[f] = new
                     d.setdefault("hints", {})[f] = r.hints.get(f, "gelernt")
                     if f in d.get("unsure", []):
                         d["unsure"].remove(f)
-                    doc_changed = True
-                if doc_changed and d.get("ki") == "wartet" and not d.get("unsure"):
+                if d.get("before") and d.get("ki") == "wartet" and not d.get("unsure"):
                     d["ki"] = None  # nichts mehr offen: KI nicht mehr nötig
-                dirty = dirty or doc_changed
+                dirty = dirty or d != snapshot
             if dirty:
                 changed += 1
                 extra = {"layout": b["layout"]} if layout_changed else {}
@@ -274,7 +320,12 @@ def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
     return db.get(batch_id)
 
 
-def set_fields(batch_id: int, key: str, values: dict) -> dict:
+def set_fields(batch_id: int, key: str, values: dict, apply_to_open: bool = False) -> dict:
+    """Felder eines Dokuments ändern.
+
+    apply_to_open: Eingabe ist fertig, die Korrektur gleich auf alle offenen Dokumente anwenden
+    (das bearbeitete Dokument selbst bleibt, wie es der Nutzer sieht).
+    """
     with _mutex:
         b = _ready_batch(batch_id)
         doc = b["docs"].get(key)
@@ -294,9 +345,17 @@ def set_fields(batch_id: int, key: str, values: dict) -> dict:
                 if k in doc.get("unsure", []):
                     doc["unsure"].remove(k)
                 doc.setdefault("hints", {})[k] = "von dir"
+                doc.get("before", {}).pop(k, None)
+                if k in FIELDS:
+                    doc["edited_at"] = datetime.now().isoformat()
                 if k == "date":
                     doc["date_source"] = "nutzer"
         db.update(batch_id, docs=b["docs"])
+        if apply_to_open:
+            try:
+                resuggest(exclude=(batch_id, key))
+            except Exception:  # noqa: BLE001 – die Eingabe selbst ist schon gespeichert
+                log.exception("Korrektur auf offene Dokumente anwenden fehlgeschlagen")
         return db.get(batch_id)
 
 

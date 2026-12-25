@@ -39,8 +39,10 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 - **Beispiele für die KI:** Die KI bekommt die drei ähnlichsten schon abgelegten Dokumente als Vorbild
   mit und übernimmt so deine Schreibweisen und Betreff-Muster (am Beispiel-Stapel: Absender 12 statt 9
   von 12 richtig, Art des Betreffs 12 statt 7). Gespeichert wird nur der Anfang der ersten Seite, lokal
-- Nach jeder Ablage bekommen **alle offenen Dokumente** die verbesserten Vorschläge; was du selbst
-  geändert hast, bleibt unangetastet
+- **Korrekturen wirken sofort:** Änderst du Absender, Kategorie oder Betreff, werden alle noch nicht
+  abgelegten Dokumente gleich neu vorgeschlagen; was du selbst geändert hast, bleibt unangetastet.
+  Zur dauerhaften Regel wird die Korrektur erst beim Ablegen. Nimmst du sie vorher zurück, werden
+  auch die anderen Vorschläge zurückgesetzt
 - **Regel-Editor** in den Einstellungen: ansehen, umbenennen, Kategorie ändern, Einträge löschen,
   Export/Import (YAML) für einen zweiten PC. Die Regeln liegen in `%LOCALAPPDATA%\BobDerScanmeister\rules.yaml`
 - **Dubletten:** Archiv-Index über alle PDFs im Archiv (auch von Hand abgelegte), Vergleich über die

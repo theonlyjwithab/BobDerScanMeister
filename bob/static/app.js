@@ -420,27 +420,63 @@ function formValues(form) {
   };
 }
 
-function saveFields(form) {
+const LEARN_FIELDS = ["sender", "category", "subject"];
+
+/** Zuletzt mit dem Server abgeglichener Wert: nur Abweichungen davon sind Eingaben des Nutzers. */
+function syncedValue(el) {
+  if (el.dataset.synced !== undefined) return el.dataset.synced;
+  if (el.tagName !== "SELECT") return el.defaultValue;
+  const opt = [...el.options].find((o) => o.defaultSelected);
+  return opt ? opt.value : "";
+}
+
+/** Formular an den Stand des Servers angleichen, ohne eine laufende Eingabe zu überschreiben. */
+function syncForm(form, d) {
+  for (const f of ["date", ...LEARN_FIELDS]) {
+    const el = form.elements[f];
+    const value = d[f] || "";
+    if (el.value !== syncedValue(el)) continue;
+    if (el.value.trim() !== value) {
+      if (f === "category" && value && ![...el.options].some((o) => o.value === value)) {
+        el.insertBefore(new Option(value, value), el.querySelector('option[value="__new__"]'));
+      }
+      el.value = value;
+      el.dataset.synced = value;
+    }
+    if (f === "date") continue;
+    const label = el.closest("label");
+    label.classList.toggle("unsure", (d.unsure || []).includes(f));
+    label.querySelector("small.hint")?.remove();
+    label.insertAdjacentHTML("beforeend", hintFor(d, f, false));
+  }
+  const target = form.querySelector(".target");
+  target.classList.toggle("missing", !d.target);
+  target.textContent = d.target || `Noch offen: ${Object.values(d.errors).join(", ")}`;
+}
+
+function saveFields(form, applyToOpen = false) {
   const key = form.dataset.key;
   const b = state.batch;
   const p = (state.pending[key] || Promise.resolve()).then(async () => {
-    const res = await api("PUT", `/api/batches/${b.id}/docs/${key}`, formValues(form));
+    const now = formValues(form);
+    const body = {};
+    for (const [f, v] of Object.entries(now)) if (v !== syncedValue(form.elements[f])) body[f] = v;
+    if (applyToOpen) body.apply_to_open = true;
+    const res = await api("PUT", `/api/batches/${b.id}/docs/${key}`, body);
+    for (const f of Object.keys(now)) if (f in body) form.elements[f].dataset.synced = now[f];
+    if (!state.batch || state.batch.id !== b.id) return;
+    const old = Object.fromEntries(state.batch.docs.map((d) => [d.key, d]));
     state.batch = res;
-    const d = res.docs.find((x) => x.key === key);
-    if (d) {
-      for (const f of ["sender", "category", "subject"]) {
-        const label = form.elements[f].closest("label");
-        if (!(d.unsure || []).includes(f)) {
-          label.classList.remove("unsure");
-          const hint = label.querySelector("small.hint");
-          if (hint && d.hints && d.hints[f] === "von dir") hint.remove();
-        }
-      }
+    let followed = 0;
+    for (const d of res.docs) {
+      const other = app.querySelector(`form.fields[data-key="${d.key}"]`);
+      if (!other || other.elements.date.disabled) continue;
+      syncForm(other, d);
+      if (d.key !== key && old[d.key] && LEARN_FIELDS.some((f) => d[f] !== old[d.key][f])) followed++;
     }
-    const target = form.querySelector(".target");
-    if (d && target) {
-      target.classList.toggle("missing", !d.target);
-      target.textContent = d.target || `Noch offen: ${Object.values(d.errors).join(", ")}`;
+    if (applyToOpen && followed) {
+      toast(`Korrektur übernommen: ${followed} weitere${followed === 1 ? "s Dokument" : " Dokumente"} angepasst. ` +
+        "Beim Ablegen wird sie zur Regel.", "ok");
     }
   });
   state.pending[key] = p.catch((e) => toast(e.message, "error"));
@@ -482,7 +518,8 @@ app.addEventListener("change", async (e) => {
   }
   clearTimeout(form._t);
   delete form.dataset.dirty;
-  saveFields(form);
+  // Feld fertig bearbeitet (nicht schon beim Tippen): Korrektur auf die offenen Dokumente anwenden
+  saveFields(form, LEARN_FIELDS.includes(e.target.name));
 });
 
 app.addEventListener("submit", async (e) => {
