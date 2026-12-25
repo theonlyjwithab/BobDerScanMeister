@@ -259,14 +259,13 @@ class FieldsIn(BaseModel):
     subject: str | None = None
     category: str | None = None
     sender: str | None = None
-    apply_to_open: bool = False  # Eingabe fertig: offene Dokumente gleich neu vorschlagen
 
 
 @app.put("/api/batches/{batch_id}/docs/{key}")
 def put_fields(batch_id: int, key: str, body: FieldsIn):
     _batch_or_404(batch_id)
-    values = body.model_dump(exclude_none=True, exclude={"apply_to_open"})
-    return service.batch_view(_conflict(service.set_fields, batch_id, key, values, body.apply_to_open))
+    values = body.model_dump(exclude_none=True)
+    return service.batch_view(_conflict(service.set_fields, batch_id, key, values))
 
 
 @app.post("/api/batches/{batch_id}/docs/{key}/file")

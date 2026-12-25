@@ -139,8 +139,8 @@ Beim Ablegen speichert das Programm, was der Nutzer bestätigt oder korrigiert h
 - **Trennhinweise pro Absender**: typische Seitenzahl je Absender und Dokumenttyp
 - Bestätigte Beispiele dienen der KI zusätzlich als Vorlage (Few-Shot): die 3 ähnlichsten abgelegten Dokumente.
 
-Schon vor dem Ablegen gilt eine Korrektur an Absender, Kategorie oder Betreff **vorläufig**: Alle noch nicht
-abgelegten Dokumente werden sofort neu vorgeschlagen. Gespeichert wird die Regel erst beim Ablegen.
+Nach dem Ablegen werden alle offenen Dokumente mit den neuen Regeln neu vorgeschlagen. Wurde etwas korrigiert,
+prüft die KI die noch unsicheren Dokumente des Stapels erneut.
 
 Die Regeln liegen in einer lesbaren Datei (YAML), sind in der Oberfläche einsehbar, bearbeitbar und löschbar und lassen sich **exportieren und importieren**, z. B. für einen zweiten PC.
 

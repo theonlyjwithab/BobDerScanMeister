@@ -115,7 +115,11 @@ async function tick() {
     if (oldDocs[d.key] === JSON.stringify(d)) return;
     const sec = app.querySelector(`section.doc[data-key="${d.key}"]`);
     const form = sec && sec.querySelector("form.fields");
-    if (!sec || (form && (form.dataset.dirty || form.contains(document.activeElement)))) return;
+    if (!sec) return;
+    if (form && !form.elements.date.disabled && !d.filed && (form.dataset.dirty || form.contains(document.activeElement))) {
+      syncForm(form, d);  // wird gerade bearbeitet: nur unberührte Felder angleichen
+      return;
+    }
     sec.outerHTML = docSection(b, d, di, shown[di], docs[di - 1]);
   });
   updateHead();
@@ -454,30 +458,19 @@ function syncForm(form, d) {
   target.textContent = d.target || `Noch offen: ${Object.values(d.errors).join(", ")}`;
 }
 
-function saveFields(form, applyToOpen = false) {
+function saveFields(form) {
   const key = form.dataset.key;
   const b = state.batch;
   const p = (state.pending[key] || Promise.resolve()).then(async () => {
     const now = formValues(form);
     const body = {};
     for (const [f, v] of Object.entries(now)) if (v !== syncedValue(form.elements[f])) body[f] = v;
-    if (applyToOpen) body.apply_to_open = true;
     const res = await api("PUT", `/api/batches/${b.id}/docs/${key}`, body);
     for (const f of Object.keys(now)) if (f in body) form.elements[f].dataset.synced = now[f];
     if (!state.batch || state.batch.id !== b.id) return;
-    const old = Object.fromEntries(state.batch.docs.map((d) => [d.key, d]));
     state.batch = res;
-    let followed = 0;
-    for (const d of res.docs) {
-      const other = app.querySelector(`form.fields[data-key="${d.key}"]`);
-      if (!other || other.elements.date.disabled) continue;
-      syncForm(other, d);
-      if (d.key !== key && old[d.key] && LEARN_FIELDS.some((f) => d[f] !== old[d.key][f])) followed++;
-    }
-    if (applyToOpen && followed) {
-      toast(`Korrektur übernommen: ${followed} weitere${followed === 1 ? "s Dokument" : " Dokumente"} angepasst. ` +
-        "Beim Ablegen wird sie zur Regel.", "ok");
-    }
+    const d = res.docs.find((x) => x.key === key);
+    if (d) syncForm(form, d);
   });
   state.pending[key] = p.catch((e) => toast(e.message, "error"));
   return p;
@@ -518,8 +511,7 @@ app.addEventListener("change", async (e) => {
   }
   clearTimeout(form._t);
   delete form.dataset.dirty;
-  // Feld fertig bearbeitet (nicht schon beim Tippen): Korrektur auf die offenen Dokumente anwenden
-  saveFields(form, LEARN_FIELDS.includes(e.target.name));
+  saveFields(form);
 });
 
 app.addEventListener("submit", async (e) => {
@@ -530,8 +522,11 @@ app.addEventListener("submit", async (e) => {
   const key = form.dataset.key;
   await guarded(async () => {
     await saveFields(form);
+    const old = Object.fromEntries(state.batch.docs.map((d) => [d.key, d]));
     state.batch = await api("POST", `/api/batches/${state.batch.id}/docs/${key}/file`);
-    toast("Abgelegt", "ok");
+    const n = state.batch.docs.filter((d) => d.key !== key && !d.filed && old[d.key] &&
+      LEARN_FIELDS.some((f) => d[f] !== old[d.key][f])).length;
+    toast(n ? `Abgelegt. ${n} weitere${n === 1 ? "s Dokument" : " Dokumente"} angepasst.` : "Abgelegt", "ok");
     renderBatch();
     focusNextOpen(key);
     refreshStatus();

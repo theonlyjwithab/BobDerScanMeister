@@ -24,6 +24,7 @@ from bob import config
 
 ANY_TYPE = "*"           # Vorlage für Dokumente ohne erkannten Dokumenttyp
 ANY_TYPE_MIN_COUNT = 2   # ... gilt erst, wenn sie zweimal gleich gewählt wurde
+ESTABLISHED = 5          # ab so vielen Ablagen übernimmt eine einzelne Korrektur den Absender nicht mehr
 PAGES_KEEP = 10          # so viele Seitenzahlen je Dokumenttyp merken
 PAGES_MIN = 3            # erst ab so vielen Ablagen ...
 PAGES_SHARE = 0.8        # ... und wenn so viele davon gleich lang waren, gilt eine Länge als typisch
@@ -97,8 +98,12 @@ class Rules:
 
     # ---- Lernen
 
-    def learn(self, final: dict, auto: dict, identifiers: set[str]) -> SenderRule | None:
-        """final: abgelegte Felder; auto: Vorschläge der Erkennung (raw_sender, subject, doc_type, ctx)."""
+    def learn(self, final: dict, auto: dict, identifiers: set[str], renamed: bool = False) -> SenderRule | None:
+        """final: abgelegte Felder; auto: Vorschläge der Erkennung (raw_sender, subject, doc_type, ctx).
+
+        renamed: Der Nutzer hat den Absender selbst geändert, und der gelesene Name steht wirklich im
+        Briefkopf. Dann ist es derselbe Absender unter anderem Namen, und die neueste Korrektur gilt.
+        """
         name = (final.get("sender") or "").strip()
         if not name:
             return None
@@ -113,6 +118,8 @@ class Rules:
         raw = (auto.get("raw_sender") or "").strip()
         if raw and _norm(raw) != _norm(rule.name) and not any(_norm(a) == _norm(raw) for a in rule.aliases):
             other = self.find(raw)
+            if renamed and other is not None and other is not rule:
+                other = self._take_over(rule, other, raw)
             if other is None or other is rule:
                 rule.aliases.append(raw)
         if final.get("category"):
@@ -131,6 +138,28 @@ class Rules:
                 rule.subjects[key] = {"template": template, "count": 1}
         rule.count += 1
         return rule
+
+    def _take_over(self, rule: SenderRule, other: SenderRule, raw: str) -> SenderRule | None:
+        """Schreibweise 'raw' von einer anderen Regel übernehmen. Liefert den Besitzer, falls sie dort bleibt.
+
+        Wurde der Absender vorher schon ein paar Mal unkorrigiert abgelegt, gibt es für den alten Namen
+        eine eigene Regel. Sie geht in der neuen auf; eine gut eingeführte Regel bleibt bestehen.
+        """
+        if other.count < ESTABLISHED:
+            self.senders.remove(other)
+            taken = {_norm(a) for a in (rule.name, raw, *rule.aliases)}
+            rule.aliases += [a for a in (other.name, *other.aliases) if _norm(a) not in taken]
+            rule.identifiers += [i for i in other.identifiers if i not in rule.identifiers]
+            for k, v in other.subjects.items():
+                rule.subjects.setdefault(k, v)
+            for k, v in other.pages.items():
+                rule.pages[k] = (v + rule.pages.get(k, []))[-PAGES_KEEP:]
+            rule.count += other.count
+            return None
+        if _norm(other.name) == _norm(raw):
+            return other
+        other.aliases = [a for a in other.aliases if _norm(a) != _norm(raw)]
+        return None
 
     def learn_pages(self, sender: str, doc_type: str, n: int) -> None:
         rule = self.find(sender)

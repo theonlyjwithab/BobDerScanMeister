@@ -216,60 +216,72 @@ def test_real_sample_no_false_duplicates_and_rescan_detected(folders):
         assert doc.page_count == 1
 
 
-# --------------------------------------------------------------------------- Korrektur wirkt vor dem Ablegen
+# --------------------------------------------------------------------------- Neue Analyse nach dem Ablegen
 
-def two_letters(inbox, sender="LfF"):
-    """Ein Stapel mit zwei Briefen desselben Absenders."""
-    pdf = make_letter_pdf(inbox / "stapel.pdf", [letter_first_page(sender, "03.02.2025", "Seite 1 von 1"),
-                                                letter_first_page(sender, "04.02.2025", "Seite 1 von 1")])
-    b = service.register(pdf)
+def batch_of(inbox, *first_pages):
+    b = service.register(make_letter_pdf(inbox / "stapel.pdf", list(first_pages)))
     service.analyze(b)
-    assert list(db.get(b)["docs"]) == ["0", "1"]
+    assert len(db.get(b)["docs"]) == len(first_pages)
     return b
 
 
-def test_correction_applies_to_open_docs_before_filing(folders):
+def lff(day):
+    return letter_first_page("LfF", f"{day:02d}.02.2025", "Seite 1 von 1")
+
+
+def file_with(b, key, **fields):
+    service.set_fields(b, key, fields)
+    service.file_doc(b, key)
+
+
+def test_correction_wins_over_earlier_uncorrected_filing(folders):
     inbox, _ = folders
-    b = two_letters(inbox)
-    other = service.register(scan(inbox, "anderer.pdf", "LfF", "05.02.2025"))
-    service.analyze(other)
-    client = TestClient(app)
-    res = client.put(f"/api/batches/{b}/docs/0", json={
-        "sender": "Landesamt für Finanzen", "category": "Arbeit", "apply_to_open": True})
-    assert res.status_code == 200
-    d = next(x for x in res.json()["docs"] if x["key"] == "1")
+    b = batch_of(inbox, lff(3), lff(4), lff(5))
+    file_with(b, "0", category="Arbeit")                    # Absender "LfF" übersehen
+    file_with(b, "1", sender="Landesamt für Finanzen")
+    d = db.get(b)["docs"]["2"]
     assert (d["sender"], d["category"]) == ("Landesamt für Finanzen", "Arbeit")
-    assert "sender" not in d["unsure"] and d["edited"] == []
-    assert db.get(other)["docs"]["0"]["sender"] == "Landesamt für Finanzen"
-    assert rules.load().senders == []                       # noch keine dauerhafte Regel
-    service.file_doc(b, "0")
-    assert rules.load().find("LfF").name == "Landesamt für Finanzen"
-    assert db.get(b)["docs"]["1"]["sender"] == "Landesamt für Finanzen"
+    assert "sender" not in d["unsure"]
+    assert [(r.name, r.aliases, r.count) for r in rules.load().senders] == [("Landesamt für Finanzen", ["LfF"], 2)]
 
 
-def test_revised_correction_leaves_no_trace(folders):
+def test_established_or_merely_mentioned_sender_is_not_taken_over():
+    r = rules.Rules(senders=[rules.SenderRule("Sparkasse", count=rules.ESTABLISHED), rules.SenderRule("ADAC", count=1)])
+    r.learn({"sender": "Deka"}, {"raw_sender": "Sparkasse"}, set(), renamed=True)
+    r.learn({"sender": "Autohaus"}, {"raw_sender": "ADAC"}, set())   # nur im Text erwähnt, kein Briefkopf
+    assert r.find("Sparkasse").name == "Sparkasse" and r.find("ADAC").name == "ADAC"
+
+
+def test_correction_from_letterhead_only_is_applied(folders):
+    """Zweizeiliger Briefkopf ohne Rücksendezeile: der Name steht so nicht am Stück im Text."""
+    def page(day):
+        return [(60, 50, "Institut für"), (400, 56, "Zimmer"), (60, 62, "Beispiele Musterstadt"),
+                (400, 200, f"Musterstadt, den {day:02d}.02.2025"), (60, 300, "Ihre Unterlagen"),
+                (60, 320, "Sehr geehrter Herr Mustermann,"), (270, 820, "Seite 1 von 1")]
     inbox, _ = folders
-    b = two_letters(inbox)
-    before = db.get(b)["docs"]["1"]
-    service.set_fields(b, "0", {"sender": "Landesamt", "category": "Arbeit"}, apply_to_open=True)
-    service.set_fields(b, "0", {"sender": "Landesamt für Finanzen"}, apply_to_open=True)
-    assert db.get(b)["docs"]["1"]["sender"] == "Landesamt für Finanzen"
-    service.set_fields(b, "0", {"sender": "", "category": ""}, apply_to_open=True)
-    assert db.get(b)["docs"]["1"] == before
+    b = batch_of(inbox, page(3), page(4))
+    file_with(b, "0", sender="IBM", category="Arbeit", subject="Brief")
+    d = db.get(b)["docs"]["1"]
+    assert d["sender"] == "IBM" and "sender" not in d["unsure"]
 
 
-def test_open_correction_keeps_own_edits_and_ignores_unconfirmed_fields(folders):
+def test_ki_checks_unsure_docs_again_after_correction(folders, monkeypatch):
     inbox, _ = folders
-    b1 = service.register(scan(inbox, "1.pdf", "Stadtwerke", "03.02.2025"))
-    service.analyze(b1)
-    file_first(b1, category="Wohnen", subject="Brief")
-    b = two_letters(inbox)
-    service.set_fields(b, "1", {"sender": "Mein Absender"})
-    docs = db.get(b)["docs"]
-    docs["0"]["category"] = "Finanzen"                      # nur ein Vorschlag, nicht vom Nutzer
-    db.update(b, docs=docs)
-    later = service.register(scan(inbox, "2.pdf", "Stadtwerke", "05.02.2025"))
-    service.analyze(later)
-    service.set_fields(b, "0", {"sender": "Stadtwerke"}, apply_to_open=True)
-    assert db.get(b)["docs"]["1"]["sender"] == "Mein Absender"
-    assert db.get(later)["docs"]["0"]["category"] == "Wohnen"
+    asked = []
+
+    def suggest(_llm, _text, _cats, _known, by_rules, examples=None):
+        asked.append((by_rules, len(examples)))
+        return {"sender": "", "category": "", "subject": "KI-Betreff"}
+    monkeypatch.setattr(service, "ki_active", lambda: True)
+    monkeypatch.setattr(service.ai, "suggest_fields", suggest)
+    b = batch_of(inbox, lff(3), lff(4))
+    while db.get(b)["ki_pending"]:
+        service.ki_step(b)
+    assert db.get(b)["docs"]["1"]["subject"] == "KI-Betreff"
+    asked.clear()
+    file_with(b, "0", sender="Landesamt", category="Arbeit")
+    assert db.get(b)["ki_pending"] == 1
+    service.ki_step(b)
+    d = db.get(b)["docs"]["1"]
+    assert asked[0][1] == 1 and "subject" not in asked[0][0]
+    assert "subject" in d["unsure"] and d["hints"]["subject"] == "KI"   # bestätigt sich nicht selbst
