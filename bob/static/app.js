@@ -115,7 +115,11 @@ async function tick() {
     if (oldDocs[d.key] === JSON.stringify(d)) return;
     const sec = app.querySelector(`section.doc[data-key="${d.key}"]`);
     const form = sec && sec.querySelector("form.fields");
-    if (!sec || (form && (form.dataset.dirty || form.contains(document.activeElement)))) return;
+    if (!sec) return;
+    if (form && !form.elements.date.disabled && !d.filed && (form.dataset.dirty || form.contains(document.activeElement))) {
+      syncForm(form, d);  // wird gerade bearbeitet: nur unberührte Felder angleichen
+      return;
+    }
     sec.outerHTML = docSection(b, d, di, shown[di], docs[di - 1]);
   });
   updateHead();
@@ -420,28 +424,53 @@ function formValues(form) {
   };
 }
 
+const LEARN_FIELDS = ["sender", "category", "subject"];
+
+/** Zuletzt mit dem Server abgeglichener Wert: nur Abweichungen davon sind Eingaben des Nutzers. */
+function syncedValue(el) {
+  if (el.dataset.synced !== undefined) return el.dataset.synced;
+  if (el.tagName !== "SELECT") return el.defaultValue;
+  const opt = [...el.options].find((o) => o.defaultSelected);
+  return opt ? opt.value : "";
+}
+
+/** Formular an den Stand des Servers angleichen, ohne eine laufende Eingabe zu überschreiben. */
+function syncForm(form, d) {
+  for (const f of ["date", ...LEARN_FIELDS]) {
+    const el = form.elements[f];
+    const value = d[f] || "";
+    if (el.value !== syncedValue(el)) continue;
+    if (el.value.trim() !== value) {
+      if (f === "category" && value && ![...el.options].some((o) => o.value === value)) {
+        el.insertBefore(new Option(value, value), el.querySelector('option[value="__new__"]'));
+      }
+      el.value = value;
+      el.dataset.synced = value;
+    }
+    if (f === "date") continue;
+    const label = el.closest("label");
+    label.classList.toggle("unsure", (d.unsure || []).includes(f));
+    label.querySelector("small.hint")?.remove();
+    label.insertAdjacentHTML("beforeend", hintFor(d, f, false));
+  }
+  const target = form.querySelector(".target");
+  target.classList.toggle("missing", !d.target);
+  target.textContent = d.target || `Noch offen: ${Object.values(d.errors).join(", ")}`;
+}
+
 function saveFields(form) {
   const key = form.dataset.key;
   const b = state.batch;
   const p = (state.pending[key] || Promise.resolve()).then(async () => {
-    const res = await api("PUT", `/api/batches/${b.id}/docs/${key}`, formValues(form));
+    const now = formValues(form);
+    const body = {};
+    for (const [f, v] of Object.entries(now)) if (v !== syncedValue(form.elements[f])) body[f] = v;
+    const res = await api("PUT", `/api/batches/${b.id}/docs/${key}`, body);
+    for (const f of Object.keys(now)) if (f in body) form.elements[f].dataset.synced = now[f];
+    if (!state.batch || state.batch.id !== b.id) return;
     state.batch = res;
     const d = res.docs.find((x) => x.key === key);
-    if (d) {
-      for (const f of ["sender", "category", "subject"]) {
-        const label = form.elements[f].closest("label");
-        if (!(d.unsure || []).includes(f)) {
-          label.classList.remove("unsure");
-          const hint = label.querySelector("small.hint");
-          if (hint && d.hints && d.hints[f] === "von dir") hint.remove();
-        }
-      }
-    }
-    const target = form.querySelector(".target");
-    if (d && target) {
-      target.classList.toggle("missing", !d.target);
-      target.textContent = d.target || `Noch offen: ${Object.values(d.errors).join(", ")}`;
-    }
+    if (d) syncForm(form, d);
   });
   state.pending[key] = p.catch((e) => toast(e.message, "error"));
   return p;
@@ -493,8 +522,11 @@ app.addEventListener("submit", async (e) => {
   const key = form.dataset.key;
   await guarded(async () => {
     await saveFields(form);
+    const old = Object.fromEntries(state.batch.docs.map((d) => [d.key, d]));
     state.batch = await api("POST", `/api/batches/${state.batch.id}/docs/${key}/file`);
-    toast("Abgelegt", "ok");
+    const n = state.batch.docs.filter((d) => d.key !== key && !d.filed && old[d.key] &&
+      LEARN_FIELDS.some((f) => d[f] !== old[d.key][f])).length;
+    toast(n ? `Abgelegt. ${n} weitere${n === 1 ? "s Dokument" : " Dokumente"} angepasst.` : "Abgelegt", "ok");
     renderBatch();
     focusNextOpen(key);
     refreshStatus();

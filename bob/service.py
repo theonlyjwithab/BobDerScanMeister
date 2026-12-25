@@ -334,7 +334,10 @@ def _learn_from(b: dict, doc: dict, target: Path) -> None:
         ids = rules.extract_identifiers(recognize.letterhead_and_footer_text(pages[0]))
         old = learned.find(doc.get("sender", ""))
         before = old.typical_pages(auto.get("doc_type")) if old else None
-        rule = learned.learn(doc, auto, ids)
+        corrected = set(FIELDS) & set(doc.get("edited", []))
+        renamed = "sender" in corrected and (
+            recognize._norm(auto.get("raw_sender") or "") in recognize.printed_senders(pages[0]))
+        rule = learned.learn(doc, auto, ids, renamed=renamed)
         after = None
         if rule:
             learned.learn_pages(rule.name, auto.get("doc_type"), len(doc["pages"]))
@@ -343,8 +346,24 @@ def _learn_from(b: dict, doc: dict, target: Path) -> None:
         archive_index.add(target, "\n".join(p.text for p in pages))
         examples.add(pages[0].text, doc.get("sender", ""), doc.get("category", ""), doc.get("subject", ""))
         resuggest(hints=after is not None and after != before)
+        if corrected:
+            _ki_again(b["id"])
     except Exception:  # noqa: BLE001
         log.exception("Lernen aus %s fehlgeschlagen", target)
+
+
+def _ki_again(batch_id: int) -> None:
+    """Nach einer Korrektur: was im Stapel noch unsicher ist, prüft die KI erneut.
+
+    Das eben abgelegte Dokument bekommt sie dabei als Beispiel mit.
+    """
+    if not ki_active():
+        return
+    b = db.get(batch_id)
+    for d in b["docs"].values():
+        if not d.get("filed") and d.get("ki") in ("fertig", "fehler") and set(d.get("unsure", [])) - set(d.get("edited", [])):
+            d["ki"] = "wartet"
+    db.update(batch_id, docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]))
 
 
 def file_all(batch_id: int) -> tuple[dict, dict[str, str]]:
@@ -508,7 +527,9 @@ def ki_step(batch_id: int) -> None:
     text = "\n".join(pages[i].text for i in doc["pages"][:2])
     try:
         shots = examples.similar(text)
-        res = ai.suggest_fields(llm.llm, text, s.categories, known_names, {f: doc.get(f, "") for f in FIELDS},
+        # eigene frühere Antworten nicht als Vorschlag der Regeln ausgeben
+        by_rules = {f: doc.get(f, "") for f in FIELDS if doc.get("hints", {}).get(f) != "KI"}
+        res = ai.suggest_fields(llm.llm, text, s.categories, known_names, by_rules,
                                 examples=shots)
         state = "fertig"
     except llm.LLMError as e:
@@ -528,6 +549,8 @@ def ki_step(batch_id: int) -> None:
             if not new or f in d.get("edited", []) or f not in d.get("unsure", []):
                 continue
             if new == d.get(f):
+                if d["hints"].get(f) == "KI":
+                    continue                    # nur dieselbe Antwort wie beim letzten Mal
                 d["unsure"].remove(f)           # Regel und KI sind sich einig
                 d["hints"][f] = d["hints"].get(f, "Regel") + " + KI"
             else:

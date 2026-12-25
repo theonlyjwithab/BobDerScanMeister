@@ -40,7 +40,10 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   mit und übernimmt so deine Schreibweisen und Betreff-Muster (am Beispiel-Stapel: Absender 12 statt 9
   von 12 richtig, Art des Betreffs 12 statt 7). Gespeichert wird nur der Anfang der ersten Seite, lokal
 - Nach jeder Ablage bekommen **alle offenen Dokumente** die verbesserten Vorschläge; was du selbst
-  geändert hast, bleibt unangetastet
+  geändert hast, bleibt unangetastet. Hast du etwas korrigiert, prüft die KI die noch unsicheren
+  Dokumente des Stapels erneut, mit dem eben abgelegten als Beispiel
+- Hast du einen Absender erst ein paar Mal unkorrigiert abgelegt und änderst ihn dann, gilt der neue Name
+  (bis zu 4 Ablagen; danach änderst du ihn im Regel-Editor)
 - **Regel-Editor** in den Einstellungen: ansehen, umbenennen, Kategorie ändern, Einträge löschen,
   Export/Import (YAML) für einen zweiten PC. Die Regeln liegen in `%LOCALAPPDATA%\BobDerScanmeister\rules.yaml`
 - **Dubletten:** Archiv-Index über alle PDFs im Archiv (auch von Hand abgelegte), Vergleich über die
