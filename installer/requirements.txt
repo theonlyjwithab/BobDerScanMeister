@@ -1,0 +1,13 @@
+# Fest gepinnte Laufzeit-Pakete für den Installer (Windows x64, Python 3.13).
+# Getestet mit diesen Versionen; Änderungen hier immer mit den Tests prüfen.
+pymupdf==2.2
+numpy==2.5.5
+PyYAML==6.0.5
+fastapi==0.168.1
+uvicorn==0.57.0
+pystray==0.19.5
+pillow==13.0.0
+# Signaturprüfung der Update-Dateien
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12

@@ -1,0 +1,34 @@
+[project]
+name = "bobderscanmeister"
+dynamic = ["version"]
+description = "Eingescannte Dokumente automatisch aufteilen, benennen und einsortieren - komplett lokal."
+requires-python = ">=3.12"
+dependencies = [
+    "pymupdf>=1.25",
+    "numpy>=2.0",
+    "pyyaml>=6.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pystray>=0.19",
+    "pillow>=10",
+    "cryptography>=44",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+bob = "bob.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["bob*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "bob.__version__"}
+
+[tool.setuptools.package-data]
+bob = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

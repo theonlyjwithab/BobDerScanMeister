@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bob der Scanmeister</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">Bob der Scanmeister</a>
+    <nav>
+      <a href="#/" data-nav="queue">Warteschlange <span id="open-count" class="count" hidden></span></a>
+      <a href="#/statistik" data-nav="stats">Statistik</a>
+      <a href="#/einstellungen" data-nav="settings">Einstellungen</a>
+    </nav>
+    <div id="worker-status" class="worker-status" aria-live="polite"></div>
+  </header>
+  <main id="app"></main>
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <div id="lightbox" class="lightbox" hidden>
+    <button class="lb-close" data-lb="close" title="Schließen (Esc)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button class="lb-prev" data-lb="prev" title="Vorherige Seite (←)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <figure><img alt=""><figcaption></figcaption></figure>
+    <button class="lb-next" data-lb="next" title="Nächste Seite (→)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Echte Scans sind vertraulich und werden nie eingecheckt
+testdaten/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Mitgelieferte Fremdprogramme und KI-Modell (werden mit tools/fetch_vendor.py geladen)
+vendor/
+build/
+dist/
