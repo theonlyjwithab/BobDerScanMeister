@@ -273,6 +273,10 @@ function renderBatch() {
 
 /** Einfache Strichsymbole (24er Raster), Farbe folgt dem Text. */
 const ICONS = {
+  up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  folder: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  folderPlus: '<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M12 10v6"/><path d="M9 13h6"/>',
+  drive: '<rect x="2" y="13" width="20" height="7" rx="2"/><path d="m5 13 2.5-8h9L19 13"/><path d="M6 16.5h.01"/>',
   back: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
   prev: '<path d="m15 18-6-6 6-6"/>',
   next: '<path d="m9 18 6-6-6-6"/>',
@@ -711,10 +715,9 @@ async function showSettings() {
   form.addEventListener("click", async (e) => {
     const name = e.target.dataset.pick;
     if (!name) return;
-    e.target.disabled = true;
-    const res = await guarded(() => api("POST", "/api/pick-folder", { start: form.elements[name].value }));
-    e.target.disabled = false;
-    if (res && res.path) form.elements[name].value = res.path;
+    const title = name === "inbox_dir" ? "Eingangsordner wählen" : "Archivordner wählen";
+    const path = await pickFolder(title, form.elements[name].value);
+    if (path) form.elements[name].value = path;
   });
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -731,6 +734,130 @@ async function showSettings() {
     toast("Einstellungen gespeichert", "ok");
     await refreshStatus();
     showSettings();
+  });
+}
+
+// ------------------------------------------------------------------ Ordnerauswahl
+
+// Eigenes Fenster in der Seite: ein Windows-Dialog aus dem Hintergrunddienst landet hinter dem Browser.
+// Liefert den gewählten Pfad oder null bei Abbruch.
+function pickFolder(title, start) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement("dialog");
+    dlg.className = "picker";
+    dlg.setAttribute("aria-label", title);
+    dlg.innerHTML = `
+      <div class="pk-head"><h2>${esc(title)}</h2>
+        <button type="button" data-pk="cancel" class="pk-icon" title="Schließen (Esc)" aria-label="Schließen">${icon("close")}</button></div>
+      <form class="pk-path">
+        <button type="button" data-pk="up" class="pk-icon" title="Eine Ebene höher" aria-label="Eine Ebene höher">${icon("up")}</button>
+        <input name="path" aria-label="Pfad" spellcheck="false" autocomplete="off">
+        <button type="submit">Öffnen</button>
+      </form>
+      <p class="pk-error" role="alert" hidden></p>
+      <div class="pk-body"><nav class="pk-places" aria-label="Schnellzugriff"></nav><div class="pk-list"></div></div>
+      <form class="pk-new" hidden>
+        <input name="name" placeholder="Name des neuen Ordners" aria-label="Name des neuen Ordners" autocomplete="off">
+        <button type="submit">Anlegen</button><button type="button" data-pk="new-cancel">Abbrechen</button>
+      </form>
+      <div class="pk-foot">
+        <button type="button" data-pk="new">${icon("folderPlus")} Neuer Ordner</button>
+        <span class="pk-spacer"></span>
+        <button type="button" data-pk="cancel">Abbrechen</button>
+        <button type="button" data-pk="ok" class="primary">Diesen Ordner wählen</button>
+      </div>`;
+    document.body.append(dlg);
+
+    const $ = (sel) => dlg.querySelector(sel);
+    const [pathForm, newForm, list, placesEl, error] =
+      [".pk-path", ".pk-new", ".pk-list", ".pk-places", ".pk-error"].map($);
+    const okBtn = $('[data-pk="ok"]');
+    let current = null;
+    let places = [];
+    let result = null;
+    let request = 0;
+
+    const showError = (msg) => { error.textContent = msg || ""; error.hidden = !msg; };
+    const showNew = (on) => {
+      newForm.hidden = !on;
+      newForm.elements.name.value = "";
+      if (on) newForm.elements.name.focus();
+    };
+    const drawPlaces = () => {
+      placesEl.innerHTML = places.map((p) =>
+        `<button type="button" data-path="${esc(p.path)}" ${current && p.path === current.path ? 'aria-current="true"' : ""}>
+          ${icon(p.kind === "drive" ? "drive" : "folder")}<span>${esc(p.name)}</span></button>`).join("");
+    };
+    const draw = () => {
+      pathForm.elements.path.value = current.path;
+      $('[data-pk="up"]').disabled = !current.parent;
+      const sorted = current.folders.sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true }));
+      list.innerHTML = sorted.map((f) =>
+        `<button type="button" data-path="${esc(f.path)}">${icon("folder")}<span>${esc(f.name)}</span></button>`).join("")
+        || `<p class="muted">Keine Unterordner</p>`;
+      list.scrollTop = 0;
+      drawPlaces();
+    };
+    // Nur die neueste Anfrage zählt: ein langsames Netzlaufwerk darf spätere Klicks nicht überschreiben
+    const load = async (fetcher) => {
+      const id = ++request;
+      okBtn.disabled = true;
+      dlg.classList.add("busy");
+      try {
+        const data = await fetcher();
+        if (id !== request) return false;
+        current = data;
+        showError();
+        showNew(false);
+        draw();
+        return true;
+      } catch (e) {
+        if (id === request) showError(e.message);
+        return false;
+      } finally {
+        if (id === request) { okBtn.disabled = !current; dlg.classList.remove("busy"); }
+      }
+    };
+    const open = (path, nearest = false) =>
+      load(() => api("GET", `/api/folders?${new URLSearchParams({ path, nearest })}`));
+
+    dlg.addEventListener("click", async (e) => {
+      const target = e.target.closest("[data-path]");
+      if (target) {
+        if (await open(target.dataset.path)) (list.querySelector("button") || okBtn).focus();
+        return;
+      }
+      const act = e.target.closest("[data-pk]")?.dataset.pk;
+      if (act === "cancel") dlg.close();
+      if (act === "up") open(current.parent);
+      if (act === "new") showNew(true);
+      if (act === "new-cancel") showNew(false);
+      if (act === "ok") {
+        // Ein getippter, noch nicht geöffneter Pfad gilt auch, muss aber existieren
+        const typed = pathForm.elements.path.value.trim();
+        if (typed !== current.path && !(await open(typed))) return;
+        result = current.path;
+        dlg.close();
+      }
+    });
+    pathForm.addEventListener("submit", (e) => { e.preventDefault(); open(pathForm.elements.path.value); });
+    newForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (current) load(() => api("POST", "/api/folders", { parent: current.path, name: newForm.elements.name.value }));
+    });
+    const onRoute = () => dlg.close();
+    window.addEventListener("hashchange", onRoute);
+    dlg.addEventListener("close", () => {
+      window.removeEventListener("hashchange", onRoute);
+      dlg.remove();
+      resolve(result);
+    });
+
+    okBtn.disabled = true;
+    $('[data-pk="up"]').disabled = true;
+    dlg.showModal();
+    open(start, true);
+    api("GET", "/api/folders/places").then((p) => { places = p; drawPlaces(); }).catch((e) => showError(e.message));
   });
 }
 
