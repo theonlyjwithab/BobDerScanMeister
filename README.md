@@ -55,7 +55,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   liegt unsichtbar über dem Bild, die abgelegten PDFs sind also durchsuchbar. Das Original bleibt unverändert
 - **Symbol im Infobereich** der Taskleiste (Öffnen / Beenden), kein Konsolenfenster. Ein zweiter Start
   öffnet nur den Browser. Auf Wunsch Autostart im Hintergrund beim Anmelden
-- **Erster Start** führt direkt zu den Einstellungen; der Ordnerdialog ist der von Windows
+- **Erster Start** führt direkt zu den Einstellungen; die Ordnerauswahl öffnet sich direkt in der Seite
+  (Schnellzugriff, Laufwerke, neuer Ordner)
 - **Installer** mit allem drin: Python, Bob, llama.cpp, KI-Modell, Sprachpaket, C++-Laufzeit.
   Installiert ohne Administratorrechte nach `%LOCALAPPDATA%\Programs\BobDerScanmeister`.
   Deinstallieren und Updates lassen Einstellungen, Regeln und Datenbank in
