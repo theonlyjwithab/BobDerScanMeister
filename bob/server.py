@@ -1,9 +1,6 @@
 """Lokaler Webserver (nur 127.0.0.1): Schnittstelle für die Prüf-Vorschau."""
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date
@@ -15,7 +12,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from bob import __version__, archive, archive_index, config, db, llm, rules, service, stats, support, updates
+from bob import __version__, archive, archive_index, config, db, folders, llm, rules, service, stats, support, updates
 from bob.analysis import ocr
 from bob.worker import worker
 
@@ -193,38 +190,31 @@ def put_settings(body: SettingsIn):
     return asdict(new)
 
 
-PICK_FOLDER_PS = r"""
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false}
-$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-$dlg.Description = 'Ordner für BobDerScanmeister wählen'
-$dlg.ShowNewFolderButton = $true
-if ($env:BOB_START_DIR -and (Test-Path -LiteralPath $env:BOB_START_DIR)) { $dlg.SelectedPath = $env:BOB_START_DIR }
-if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }
-"""
-
-
-class PickBody(BaseModel):
-    start: str = ""
-
-
-@app.post("/api/pick-folder")
-def pick_folder(body: PickBody | None = None):
-    """Öffnet den Windows-Ordnerdialog (der Server läuft auf demselben PC)."""
-    if sys.platform != "win32":
-        raise HTTPException(501, "Ordnerdialog gibt es nur unter Windows")
-    env = {**os.environ, "BOB_START_DIR": body.start if body else ""}
+def _folder_error(fn, *args):
     try:
-        r = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass",
-             "-Command", PICK_FOLDER_PS],
-            capture_output=True, env=env, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise HTTPException(500, f"Ordnerdialog ließ sich nicht öffnen: {e}") from e
-    path = r.stdout.decode("utf-8", "replace").strip()
-    return {"path": str(Path(path)) if path else ""}
+        return fn(*args)
+    except folders.FolderError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/folders/places")
+def folder_places():
+    return folders.places()
+
+
+@app.get("/api/folders")
+def browse_folder(path: str = "", nearest: bool = False):
+    return _folder_error(folders.browse_nearest if nearest else folders.browse, path)
+
+
+class NewFolderIn(BaseModel):
+    parent: str
+    name: str
+
+
+@app.post("/api/folders")
+def create_folder(body: NewFolderIn):
+    return _folder_error(folders.create, body.parent, body.name)
 
 
 @app.get("/api/senders")

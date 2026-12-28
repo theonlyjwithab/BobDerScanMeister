@@ -376,3 +376,34 @@ a.button .ic, label.button .ic { margin-right: 6px; }
 }
 .overlay-box { background: var(--panel); border-radius: var(--radius); padding: 22px 28px; max-width: 440px; text-align: center; }
 .overlay-box .spinner { width: 22px; height: 22px; color: var(--accent); }
+
+/* Ordnerauswahl */
+.picker {
+  width: min(760px, 94vw); height: min(600px, 90vh); padding: 0; border: none; border-radius: 12px;
+  background: var(--panel); color: var(--text); box-shadow: 0 20px 60px rgba(15, 20, 28, .35);
+}
+.picker[open] { display: flex; flex-direction: column; }
+.picker::backdrop { background: rgba(15, 20, 28, .55); }
+.picker [hidden] { display: none; }
+.pk-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 10px 20px; }
+.pk-head h2 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+.pk-icon { flex: none; width: 36px; height: 36px; padding: 0; }
+.pk-head .pk-icon { border-color: transparent; }
+.pk-path, .pk-new { display: flex; gap: 8px; padding: 0 20px 12px; }
+.pk-new { padding: 12px 20px 0; }
+.pk-error { margin: 0 20px 12px; padding: 8px 12px; border-radius: 6px; background: #fdecea; color: var(--danger); }
+.pk-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr); border-block: 1px solid var(--line); }
+.pk-places, .pk-list { overflow-y: auto; padding: 8px; }
+.pk-places { background: var(--bg); border-right: 1px solid var(--line); }
+.pk-list { transition: opacity .12s .15s; }
+.busy .pk-list { opacity: .45; }
+.pk-list .muted { padding: 0 10px; }
+.pk-places button, .pk-list button {
+  width: 100%; justify-content: flex-start; gap: 10px; border-color: transparent; background: none; text-align: left;
+}
+.pk-places button span, .pk-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-places button:hover, .pk-list button:hover, .pk-places [aria-current] { background: var(--accent-soft); }
+.pk-body .ic { color: var(--accent); }
+.pk-foot { display: flex; gap: 8px; padding: 12px 20px 16px; }
+.pk-spacer { flex: 1; }
+@media (max-width: 600px) { .pk-body { grid-template-columns: 130px minmax(0, 1fr); } }
