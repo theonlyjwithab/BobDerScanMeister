@@ -129,11 +129,13 @@ def _drop_work_copy(b: dict, values: dict[str, Any]) -> None:
 def auto_fields(pages: list[PageInfo], scan_date: str) -> dict[str, Any]:
     """Vorschläge der Regeln für ein Dokument; was unsicher bleibt, merkt sich die KI vor."""
     s = config.load()
-    d, score = fieldrules.document_date(pages)
-    if d is None or score < 1:
+    found = fieldrules.best_date(pages)
+    d = found.value if found else None
+    if found is None or found.score < fieldrules.MIN_SCORE:
         values: dict[str, Any] = {"date": scan_date, "date_source": "scan"}
     else:
-        values = {"date": d.isoformat(), "date_source": "dokument"}
+        values = {"date": found.iso,
+                  "date_source": "dokument" if found.precision == "tag" else found.precision}
     r = recognize.recognize(pages, s.categories, archive.known_senders(s.archive_dir), rules.load(),
                             doc_year=d.year if d else None)
     unsure = [f for f in FIELDS if f in r.unsure or not getattr(r, f)]
@@ -197,7 +199,7 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
                 if d.get("filed") or (exclude and exclude == (b["id"], key)):
                     continue
                 try:
-                    year = datetime.fromisoformat(d["date"]).year if d.get("date") else None
+                    year = archive.parse_date(d["date"]).year if d.get("date") else None
                 except ValueError:
                     year = None
                 r = recognize.recognize([pages[i] for i in d["pages"]], s.categories, known, learned, doc_year=year)

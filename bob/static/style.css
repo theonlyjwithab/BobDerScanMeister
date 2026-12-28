@@ -177,6 +177,10 @@ html.review-mode { scroll-snap-type: y proximity; scroll-padding-top: calc(var(-
 .fields label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
 .fields label input, .fields label select { color: var(--text); font-size: .95rem; }
 .fields small { font-size: .8rem; }
+.date-field { display: grid; gap: 4px; align-content: start; }
+.date-tools { display: flex; flex-wrap: wrap; gap: 4px; position: relative; }
+.date-tools button { padding: 2px 8px; font-size: .78rem; }
+.date-tools input { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 .target {
   font-family: Consolas, monospace; font-size: .8rem; background: #f7f8fa; border-radius: 6px; padding: 8px;
   word-break: break-all; color: var(--text);

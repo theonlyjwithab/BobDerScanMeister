@@ -17,7 +17,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 - Original wandert nach `Eingang\Verarbeitet\YYYY-MM\`, sobald alle Dokumente abgelegt sind
 
 **Vorschläge (Meilenstein 2)**
-- **Datum:** „Ort, den …“, „Datum:“, Infoblock oben rechts; Geburtsdaten und Zeiträume werden ignoriert
+- **Datum:** „Ort, den …“, „Datum:“, Infoblock oben rechts; Geburtsdaten und Zeiträume werden ignoriert.
+  Steht nur „02/2023“, „03.2026“ oder „2026“ da, bleibt es dabei, auch im Dateinamen (`2302 …`, `26 …`)
 - **Absender:** bekannte Absender aus dem Archiv > Rücksendezeile über dem Anschriftenfeld > Briefkopf
 - **Betreff:** Dokumenttypen mit Vorlage (z. B. „Lohnsteuerbescheinigung 2023“, „Bezügemitteilung
   2020-04“, „Einkommensteuerbescheid 2024“), bei Kassenbons der teuerste Artikel, sonst die Überschrift

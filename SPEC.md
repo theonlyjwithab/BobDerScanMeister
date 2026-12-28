@@ -74,7 +74,7 @@ Pro Dokument werden ermittelt:
 
 | Feld | Herkunft | Rückfall |
 |---|---|---|
-| **Dokumentdatum** | Datum im Brief (bevorzugt oben rechts, nach „Datum:“, „vom“ usw.; Geburtsdaten, Zeiträume u. Ä. werden ignoriert) | Scan-Datum, **auffällig markiert** |
+| **Dokumentdatum** | Datum im Brief (bevorzugt oben rechts, nach „Datum:“, „vom“ usw.; Geburtsdaten, Zeiträume u. Ä. werden ignoriert). Nur Monat und Jahr („02/2023“) oder nur das Jahr wird so übernommen | Scan-Datum, **auffällig markiert** |
 | **Absender** | Regeln (Name, IBAN, USt-ID, E-Mail-Domain, Telefonnummer), sonst KI | „Unbekannt“, markiert |
 | **Kategorie** | Regel „Absender → Kategorie“, sonst KI (Auswahl nur aus der Kategorienliste) | „Sonstiges“ |
 | **Betreff** | Regel/Vorlage für den Absender, sonst KI. **2–5 Wörter**, z. B. „Stromabrechnung 2026“ | – (muss eingegeben werden) |
@@ -87,7 +87,7 @@ Grundsatz: **Regeln zuerst, KI nur wenn nötig.** Regeln sind schneller, kostenl
 
 ### 4.5 Benennung und Ordner
 
-- Dateiname: `YYMMDD Betreff.pdf`, z. B. `261214 Projekt.pdf` für einen Brief vom 14.12.2026.
+- Dateiname: `YYMMDD Betreff.pdf`, z. B. `261214 Projekt.pdf` für einen Brief vom 14.12.2026. Ohne Tag bzw. Monat im Dokument: `2612 Projekt.pdf`, `26 Projekt.pdf`.
 - Ordner: `<Archiv>/<Kategorie>/<Absender>/`
 - Unzulässige Zeichen (`\ / : * ? " < > |`) werden entfernt. Umlaute bleiben erhalten.
 - **Es wird nie etwas überschrieben.** Gibt es den Namen schon, wird `(2)`, `(3)` … angehängt.
@@ -115,7 +115,7 @@ Sie läuft im Browser unter `http://127.0.0.1:<port>` und ist **nur auf diesem P
 
 - **Warteschlange:** Liste aller verarbeiteten Stapel mit Status (in Arbeit / bereit zur Prüfung / abgelegt / Fehler).
 - **Seitenleiste:** Vorschaubilder aller Seiten eines Stapels. Zwischen den Seiten liegen Trennmarker, die sich **per Klick setzen oder entfernen** lassen. Leerseiten sind ausgegraut und zurückholbar. Seiten lassen sich drehen.
-- **Pro Dokument:** Felder für Datum, Betreff, Kategorie (Auswahlliste, neu anlegen möglich) und Absender (mit Autovervollständigung, neu anlegen möglich), dazu eine Live-Vorschau des Zielpfads.
+- **Pro Dokument:** Felder für Datum (auch nur Monat und Jahr oder nur Jahr), Betreff, Kategorie (Auswahlliste, neu anlegen möglich) und Absender (mit Autovervollständigung, neu anlegen möglich), dazu eine Live-Vorschau des Zielpfads.
 - Unsichere Felder und Trennstellen sind **farbig markiert**.
 - **Dubletten-Warnung**, wenn das Dokument wohl schon im Archiv liegt (blockiert nicht).
 - Aktionen: *Ablegen*, *Alle ablegen*, *Stapel verwerfen*.

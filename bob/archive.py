@@ -33,8 +33,18 @@ def clean_part(text: str, max_len: int = 80) -> str:
     return t
 
 
-def filename(doc_date: date, subject: str) -> str:
-    return f"{doc_date:%y%m%d} {clean_part(subject)}.pdf"
+def parse_date(text: str) -> date:
+    """Datum eines Dokuments: 2026-03-14, 2026-03 oder 2026 (dann der erste Tag davon)."""
+    m = re.fullmatch(r"(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?", text or "", re.ASCII)
+    if not m:
+        raise ValueError(f"Ungültiges Datum: {text!r}")
+    return date(int(m[1]), int(m[2] or 1), int(m[3] or 1))
+
+
+def filename(doc_date: str, subject: str) -> str:
+    """'260314 Betreff.pdf'; ohne Tag oder Monat im Dokument nur '2603 …' oder '26 …'."""
+    parse_date(doc_date)
+    return f"{doc_date.replace('-', '')[2:]} {clean_part(subject)}.pdf"
 
 
 def target_dir(archive_dir: str | Path, category: str, sender: str) -> Path:
@@ -45,7 +55,7 @@ def validate(fields: dict) -> dict[str, str]:
     """Fehlermeldungen je Feld; leer = ablagebereit."""
     errors: dict[str, str] = {}
     try:
-        date.fromisoformat(fields.get("date") or "")
+        parse_date(fields.get("date") or "")
     except ValueError:
         errors["date"] = "Datum fehlt"
     for key, label in (("subject", "Betreff"), ("category", "Kategorie"), ("sender", "Absender")):
@@ -58,7 +68,7 @@ def preview_path(archive_dir: str, fields: dict) -> str | None:
     if validate(fields) or not archive_dir:
         return None
     d = target_dir(archive_dir, fields["category"], fields["sender"])
-    return str(d / filename(date.fromisoformat(fields["date"]), fields["subject"]))
+    return str(d / filename(fields["date"], fields["subject"]))
 
 
 def _place(tmp: Path, target: Path) -> Path:
@@ -85,10 +95,9 @@ def file_document(work_pdf: str | Path, pages: list[int], rotations: dict[int, i
         raise FilingError("Archivordner ist nicht eingerichtet oder nicht erreichbar")
     if not pages:
         raise FilingError("Dokument hat keine Seiten")
-    doc_date = date.fromisoformat(fields["date"])
     folder = target_dir(archive_dir, fields["category"], fields["sender"])
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / filename(doc_date, fields["subject"])
+    target = folder / filename(fields["date"], fields["subject"])
     tmp = folder / f".{os.getpid()}-{datetime.now():%H%M%S%f}.bobtmp"
 
     with pymupdf.open(work_pdf) as src, pymupdf.open() as out:
@@ -106,7 +115,7 @@ def file_document(work_pdf: str | Path, pages: list[int], rotations: dict[int, i
             "keywords": fields["category"].strip(),
             "creator": "BobDerScanmeister",
             "producer": "BobDerScanmeister",
-            "creationDate": f"D:{doc_date:%Y%m%d}000000",
+            "creationDate": "D:" + fields["date"].replace("-", "") + ("000000" if len(fields["date"]) == 10 else ""),  # PDF erlaubt auch nur Jahr oder Monat
             "modDate": pymupdf.get_pdf_now(),
         })
         out.save(tmp, garbage=3, deflate=True)
