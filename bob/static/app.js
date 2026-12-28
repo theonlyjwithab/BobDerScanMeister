@@ -385,9 +385,16 @@ function fieldsForm(d, filed, readonly = filed) {
   const dis = readonly ? "disabled" : "";
   const err = d.errors || {};
   return `<form class="fields" data-key="${d.key}" autocomplete="off">
-    <label>Datum
-      <input type="date" name="date" value="${esc(d.date)}" ${dis}>
-    </label>
+    <div class="date-field"><label>Datum
+      <input data-date="text" value="${esc(dateText(d.date))}" placeholder="TT.MM.JJJJ, MM.JJJJ oder JJJJ" ${dis}></label>
+      <input name="date" value="${esc(d.date)}" hidden ${dis}>
+      ${readonly ? "" : `<div class="date-tools">
+        <button type="button" data-date="day" title="Tag im Kalender wählen">Kalender</button>
+        <button type="button" data-date="month" title="Tag weglassen">nur Monat</button>
+        <button type="button" data-date="year" title="Tag und Monat weglassen">nur Jahr</button>
+        <input type="date" data-date="picker" tabindex="-1" aria-hidden="true">
+      </div>`}
+    </div>
     <label class="${unsureCls(d, "category", filed)}">Kategorie
       <select name="category" ${dis}>
         <option value="">– wählen –</option>
@@ -397,6 +404,8 @@ function fieldsForm(d, filed, readonly = filed) {
       ${hintFor(d, "category", filed)}
     </label>
     ${d.date_source === "scan" && !filed ? `<small class="warn span2">Kein Datum im Dokument gefunden, Scan-Datum eingesetzt. Bitte prüfen.</small>` : ""}
+    ${d.date_source === "monat" && !filed ? `<small class="muted span2">Im Dokument stehen nur Monat und Jahr.</small>` : ""}
+    ${d.date_source === "jahr" && !filed ? `<small class="warn span2">Im Dokument steht nur eine Jahreszahl. Bitte prüfen.</small>` : ""}
     <label class="span2 ${unsureCls(d, "subject", filed)}">Betreff
       <input name="subject" value="${esc(d.subject)}" maxlength="80" placeholder="2–5 Wörter, z. B. Stromabrechnung 2026" ${dis}>
       ${hintFor(d, "subject", filed)}
@@ -415,6 +424,54 @@ function fieldsForm(d, filed, readonly = filed) {
 
 function unsureCls(d, field, filed) {
   return !filed && (d.unsure || []).includes(field) ? "unsure" : "";
+}
+
+// ---- Datum: volles Datum, Monat und Jahr oder nur Jahr (gespeichert als 2026-03-14, 2026-03 oder 2026)
+
+const dateText = (iso) => (iso || "").split("-").reverse().join(".");
+
+/** Eingabe wie 14.3.26, 3/2026 oder 2026 lesen; "" = (noch) kein gültiges Datum. */
+function parseDate(text) {
+  const m = text.trim().match(/^(?:(?:(\d{1,2})[./]\s*)?(\d{1,2})[./]\s*)?(\d{4}|\d{2})$/);
+  if (!m || (m[3].length === 2 && !m[1])) return ""; // "03.26" wäre mehrdeutig
+  const year = m[3].length === 2 ? (Number(m[3]) <= 69 ? "20" : "19") + m[3] : m[3];
+  const iso = [year, m[2], m[1]].filter(Boolean).map((x) => x.padStart(2, "0")).join("-");
+  const full = new Date(`${(iso + "-01-01").slice(0, 10)}T00:00:00Z`);
+  return !Number.isNaN(full.getTime()) && full.toISOString().startsWith(iso) ? iso : "";
+}
+
+function setDate(form, iso) {
+  form.elements.date.value = iso;
+  form.querySelector('[data-date="text"]').value = dateText(iso);
+  form.querySelector('[data-date="text"]').dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+app.addEventListener("click", (e) => {
+  const what = e.target.closest("button[data-date]")?.dataset.date;
+  if (!what) return;
+  const form = e.target.closest("form.fields");
+  const iso = form.elements.date.value;
+  if (what === "month" && iso.length > 7) setDate(form, iso.slice(0, 7));
+  if (what === "year" && iso.length > 4) setDate(form, iso.slice(0, 4));
+  if (what === "day") {
+    const picker = form.querySelector('[data-date="picker"]');
+    picker.value = iso ? (iso + "-01-01").slice(0, 10) : "";
+    picker.showPicker();
+  }
+});
+
+/** Sichtbares Feld oder Kalender in das gespeicherte Feld übernehmen. */
+function readDate(el, form, done) {
+  if (el.dataset.date === "picker") {
+    if (el.value) {
+      form.elements.date.value = el.value;
+      form.querySelector('[data-date="text"]').value = dateText(el.value);
+    }
+  } else if (el.dataset.date === "text") {
+    const iso = parseDate(el.value);
+    form.elements.date.value = iso;
+    if (done && iso) el.value = dateText(iso);
+  }
 }
 
 // ---- Felder speichern
@@ -493,6 +550,7 @@ async function flushAll() {
 app.addEventListener("input", (e) => {
   const form = e.target.closest("form.fields");
   if (!form) return;
+  readDate(e.target, form, false);
   form.dataset.dirty = "1";
   clearTimeout(form._t);
   form._t = setTimeout(() => { delete form.dataset.dirty; saveFields(form); }, 600);
@@ -501,6 +559,7 @@ app.addEventListener("input", (e) => {
 app.addEventListener("change", async (e) => {
   const form = e.target.closest("form.fields");
   if (!form) return;
+  readDate(e.target, form, true);
   if (e.target.name === "category" && e.target.value === "__new__") {
     const name = (prompt("Name der neuen Kategorie:") || "").trim();
     if (!name) { e.target.value = ""; return; }

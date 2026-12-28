@@ -1,5 +1,4 @@
 import shutil
-from datetime import date
 from pathlib import Path
 
 import pymupdf
@@ -12,8 +11,10 @@ from tests.conftest import SAMPLE, follow_page, letter_first_page, make_letter_p
 
 
 def test_filename_and_cleaning():
-    assert archive.filename(date(2026, 12, 14), "Projekt") == "261214 Projekt.pdf"
-    assert archive.filename(date(2026, 1, 5), ' Rechnung: "März"/April? ') == "260105 Rechnung März April.pdf"
+    assert archive.filename("2026-12-14", "Projekt") == "261214 Projekt.pdf"
+    assert archive.filename("2026-03", "Projekt") == "2603 Projekt.pdf"
+    assert archive.filename("2026", "Projekt") == "26 Projekt.pdf"
+    assert archive.filename("2026-01-05", ' Rechnung: "März"/April? ') == "260105 Rechnung März April.pdf"
     assert archive.clean_part("Müller & Söhne GmbH.") == "Müller & Söhne GmbH"
     assert archive.clean_part("CON") == "_CON"
 
@@ -22,6 +23,20 @@ def test_validate():
     ok = {"date": "2026-12-14", "subject": "Projekt", "category": "Arbeit", "sender": "KIT"}
     assert archive.validate(ok) == {}
     assert set(archive.validate({**ok, "date": "", "sender": " "})) == {"date", "sender"}
+    for d in ("2026-03", "2026"):
+        assert archive.validate({**ok, "date": d}) == {}
+    for d in ("2026-13", "2026-02-30", "26", "03.2026"):
+        assert set(archive.validate({**ok, "date": d})) == {"date"}
+
+
+@pytest.mark.parametrize("value, name, created", [("2026-03", "2603 Brief.pdf", "D:202603"), ("2026", "26 Brief.pdf", "D:2026")])
+def test_files_with_incomplete_date(tmp_path, folders, value, name, created):
+    _inbox, arch = folders
+    src = make_letter_pdf(tmp_path / "s.pdf", [letter_first_page("A", "01.02.2025")])
+    out = archive.file_document(src, [0], {}, {"date": value, "subject": "Brief", "category": "Sonstiges", "sender": "A"}, arch)
+    assert out.name == name
+    with pymupdf.open(out) as doc:
+        assert doc.metadata["creationDate"] == created
 
 
 def test_never_overwrites(tmp_path, folders):

@@ -3,7 +3,7 @@ from datetime import date
 import pymupdf
 import pytest
 
-from bob import config
+from bob import config, service
 from bob.analysis import fields, split
 from bob.analysis.pages import PageInfo, analyze_document, suggest_rotation
 from tests.conftest import SAMPLE, follow_page, letter_first_page, make_letter_pdf
@@ -47,6 +47,61 @@ def test_future_dates_are_ignored(tmp_path):
     pdf = make_letter_pdf(tmp_path / "brief.pdf", [[(400, 200, "Datum: 01.01.2030")]])
     d, _ = fields.document_date(analyze(pdf), today=date(2026, 12, 15))
     assert d is None
+
+
+@pytest.mark.parametrize("lines, expected", [
+    ([(400, 200, "02/2023")], date(2023, 2, 1)),
+    ([(60, 250, "Abrechnung 02/2023")], date(2023, 2, 1)),
+    ([(60, 600, "Beitrag für 2 / 2023")], date(2023, 2, 1)),
+    # Ein beiläufiges Datum im Text schlägt den beschrifteten Monat nicht, ein echtes Briefdatum schon
+    ([(400, 200, "Datum: 02/2023"), (60, 330, "Ihr Schreiben 12.01.2023 haben wir erhalten")], date(2023, 2, 1)),
+    ([(400, 200, "Berlin, den 14.03.2023"), (60, 250, "Abrechnung 02/2023")], date(2023, 3, 14)),
+    ([(60, 200, "14.03.2023"), (60, 250, "Abrechnung 02/2023")], date(2023, 3, 14)),
+    ([(60, 230, "geb. 20.09.1980"), (60, 300, "Abrechnung 02/2023")], date(2023, 2, 1)),
+])
+def test_month_and_year_only(tmp_path, lines, expected):
+    pdf = make_letter_pdf(tmp_path / "brief.pdf", [lines])
+    d, score = fields.document_date(analyze(pdf), today=date(2026, 12, 15))
+    assert d == expected
+    assert score >= fields.MIN_SCORE
+
+
+@pytest.mark.parametrize("line", [
+    (60, 250, "Rechnung Nr. 02/2023"),
+    (60, 250, "Rechnungsnummer: 02/2023"),
+    (60, 250, "Aktenzeichen 4711/02/2023"),
+    (60, 250, "Vordruck 123 Stand 02/2023"),
+    (60, 250, "Zeitraum 01/2023 - 03/2023"),
+    (60, 250, "gültig bis 02/2023"),
+    (60, 250, "Termin 02/2030"),
+    (60, 250, "Kennzahl 13/2023"),
+    (60, 820, "KV 17 02/2023"),
+])
+def test_not_a_document_month(tmp_path, line):
+    pdf = make_letter_pdf(tmp_path / "brief.pdf", [[line]])
+    d, score = fields.document_date(analyze(pdf), today=date(2026, 12, 15))
+    assert d is None or score < fields.MIN_SCORE
+
+
+@pytest.mark.parametrize("line, value, source", [
+    ("Abrechnung 02/2023", "2023-02", "monat"),
+    ("Datum: 03.2026", "2026-03", "monat"),
+    ("Abrechnung März 2026", "2026-03", "monat"),
+    ("Jahresabrechnung 2025", "2025", "jahr"),
+    ("2025", "2025", "jahr"),
+    ("Datum: 14. 03.2026", "2026-03-14", "dokument"),
+    ("14. März 2026", "2026-03-14", "dokument"),
+    # keine Jahreszahl des Dokuments: Scan-Datum
+    ("Postfach 2010", "2026-12-15", "scan"),
+    ("Telefon 0261 2012", "2026-12-15", "scan"),
+    ("Kundennummer 2015", "2026-12-15", "scan"),
+    ("Kunde seit 2015", "2026-12-15", "scan"),
+    ("Wir haben die Bedingungen zuletzt geändert im Jahr 2019", "2026-12-15", "scan"),
+])
+def test_date_is_only_as_precise_as_the_document(tmp_path, line, value, source):
+    pdf = make_letter_pdf(tmp_path / "brief.pdf", [[(60, 250, line)]])
+    f = service.auto_fields(analyze(pdf), "2026-12-15")
+    assert (f["date"], f["date_source"]) == (value, source)
 
 
 def test_rotation_from_text_direction():
