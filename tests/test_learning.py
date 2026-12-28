@@ -214,3 +214,109 @@ def test_real_sample_no_false_duplicates_and_rescan_detected(folders):
     assert {r.name for r in rules.load().senders} == {"Landesamt für Finanzen", "Karlsruher Institut für Technologie"}
     with pymupdf.open(filed["0"]) as doc:
         assert doc.page_count == 1
+
+
+# --------------------------------------------------------------------------- Neue Analyse nach dem Ablegen
+
+def batch_of(inbox, *first_pages):
+    b = service.register(make_letter_pdf(inbox / "stapel.pdf", list(first_pages)))
+    service.analyze(b)
+    assert len(db.get(b)["docs"]) == len(first_pages)
+    return b
+
+
+def lff(day):
+    return letter_first_page("LfF", f"{day:02d}.02.2025", "Seite 1 von 1")
+
+
+def file_with(b, key, **fields):
+    service.set_fields(b, key, fields)
+    service.file_doc(b, key)
+
+
+def test_correction_wins_over_earlier_uncorrected_filing(folders):
+    inbox, _ = folders
+    b = batch_of(inbox, lff(3), lff(4), lff(5))
+    file_with(b, "0", category="Arbeit")                    # Absender "LfF" übersehen
+    file_with(b, "1", sender="Landesamt für Finanzen")
+    d = db.get(b)["docs"]["2"]
+    assert (d["sender"], d["category"]) == ("Landesamt für Finanzen", "Arbeit")
+    assert "sender" not in d["unsure"]
+    assert [(r.name, r.aliases, r.count) for r in rules.load().senders] == [("Landesamt für Finanzen", ["LfF"], 2)]
+
+
+def test_established_or_merely_mentioned_sender_is_not_taken_over():
+    r = rules.Rules(senders=[rules.SenderRule("Sparkasse", count=rules.ESTABLISHED), rules.SenderRule("ADAC", count=1)])
+    r.learn({"sender": "Deka"}, {"raw_sender": "Sparkasse"}, set(), renamed=True)
+    r.learn({"sender": "Autohaus"}, {"raw_sender": "ADAC"}, set())   # nur im Text erwähnt, kein Briefkopf
+    assert r.find("Sparkasse").name == "Sparkasse" and r.find("ADAC").name == "ADAC"
+
+
+def test_correction_from_letterhead_only_is_applied(folders):
+    """Zweizeiliger Briefkopf ohne Rücksendezeile: der Name steht so nicht am Stück im Text."""
+    def page(day):
+        return [(60, 50, "Institut für"), (400, 56, "Zimmer"), (60, 62, "Beispiele Musterstadt"),
+                (400, 200, f"Musterstadt, den {day:02d}.02.2025"), (60, 300, "Ihre Unterlagen"),
+                (60, 320, "Sehr geehrter Herr Mustermann,"), (270, 820, "Seite 1 von 1")]
+    inbox, _ = folders
+    b = batch_of(inbox, page(3), page(4))
+    file_with(b, "0", sender="IBM", category="Arbeit", subject="Brief")
+    d = db.get(b)["docs"]["1"]
+    assert d["sender"] == "IBM" and "sender" not in d["unsure"]
+
+
+def test_ki_checks_unsure_docs_again_after_correction(folders, monkeypatch):
+    inbox, _ = folders
+    asked = []
+
+    def suggest(_llm, _text, _cats, _known, by_rules, examples=None):
+        asked.append((by_rules, len(examples)))
+        return {"sender": "", "category": "", "subject": "KI-Betreff"}
+    monkeypatch.setattr(service, "ki_active", lambda: True)
+    monkeypatch.setattr(service.ai, "suggest_fields", suggest)
+    b = batch_of(inbox, lff(3), lff(4))
+    while db.get(b)["ki_pending"]:
+        service.ki_step(b)
+    assert db.get(b)["docs"]["1"]["subject"] == "KI-Betreff"
+    asked.clear()
+    file_with(b, "0", sender="Landesamt", category="Arbeit")
+    assert db.get(b)["ki_pending"] == 1
+    service.ki_step(b)
+    d = db.get(b)["docs"]["1"]
+    assert asked[0][1] == 1 and "subject" not in asked[0][0]
+    assert "subject" in d["unsure"] and d["hints"]["subject"] == "KI"   # bestätigt sich nicht selbst
+
+
+def test_misread_name_is_the_same_sender(folders):
+    inbox, _ = folders
+    pages = [letter_first_page(n, f"0{i}.02.2025", "Seite 1 von 1") for i, n in
+             enumerate(("Deutsche Telekom GmbH", "Deutsche Te1ekom GmbH", "Deutsche TelekomGmbH", "Volksbank Aalen"), 3)]
+    b = batch_of(inbox, *pages)
+    file_with(b, "0", sender="Telekom", category="Wohnen")
+    docs = db.get(b)["docs"]
+    assert [docs[k]["sender"] for k in "123"] == ["Telekom", "Telekom", "Volksbank Aalen"]
+    r = rules.Rules(senders=[rules.SenderRule("Volksbank Aalen")])
+    assert r.find("Volksbank Ahlen") is None
+
+
+def test_wrong_ki_sender_is_corrected_in_other_docs(folders, monkeypatch):
+    """Kein Absender lesbar, die KI rät überall denselben falschen Namen."""
+    def page(day):
+        return [(400, 200, f"Musterstadt, den {day:02d}.02.2025"), (60, 300, "anbei die Unterlagen zu dem Vorgang."),
+                (60, 320, "Sehr geehrter Herr Mustermann,"), (270, 820, "Seite 1 von 1")]
+    inbox, _ = folders
+    monkeypatch.setattr(service, "ki_active", lambda: True)
+    monkeypatch.setattr(service.ai, "suggest_fields", lambda *a, **k: {
+        "sender": "Falsch AG", "category": "Finanzen", "subject": "Brief"})
+    b = batch_of(inbox, page(3), page(4), page(5))
+    while db.get(b)["ki_pending"]:
+        service.ki_step(b)
+    assert {d["sender"] for d in db.get(b)["docs"].values()} == {"Falsch AG"}
+    service.set_fields(b, "2", {"sender": "Eigener Name"})
+    file_with(b, "0", sender="Richtig", category="Wohnen")
+    while db.get(b)["ki_pending"]:                          # die KI rät erneut dasselbe
+        service.ki_step(b)
+    docs = db.get(b)["docs"]
+    assert docs["1"]["sender"] == "Richtig" and "sender" in docs["1"]["unsure"]
+    assert docs["2"]["sender"] == "Eigener Name"
+    assert rules.load().find("Falsch AG") is None           # Rateversuch der KI wird keine Schreibweise

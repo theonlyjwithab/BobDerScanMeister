@@ -133,6 +133,16 @@ def letterhead_blocks(page: PageInfo) -> list[str]:
     return result
 
 
+LEARNED_SCORE = 8.0  # Name aus Briefkopf/Rücksendezeile, für den es eine gelernte Regel gibt
+
+
+def printed_senders(page: PageInfo) -> set[str]:
+    """Namen (normalisiert), die im Briefkopf oder in der Rücksendezeile des Dokuments stehen."""
+    rl = return_line(page)
+    names = [name_from_return_line(rl) if rl else None, *letterhead_blocks(page)]
+    return {_norm(tidy_name(n)) for n in names if n}
+
+
 def sender_candidates(page: PageInfo, known: list[str]) -> list[Candidate]:
     cands: list[Candidate] = []
     text = _norm(page.text)
@@ -426,13 +436,15 @@ def recognize(pages: list[PageInfo], categories: list[str], known: dict[str, lis
         for c in cands:
             name = learned_names.get(c.value) or rules.canonical(c.value)
             key = _norm(name)
+            # Genau so gelesen, wie der Nutzer es schon einmal abgelegt hat: das zählt als sicher
+            score = max(c.score, LEARNED_SCORE) if rules.find(c.value) else c.score
             if key in merged:
-                merged[key].score += 1
+                merged[key].score = max(merged[key].score, score) + 1
             else:
                 source = c.source
                 if name != c.value or c.source == "bekannter Absender" and name in learned_names.values():
                     source = "gelernter Absender" if not c.source.startswith("Merkmal") else c.source
-                merged[key] = Candidate(name, c.score, source)
+                merged[key] = Candidate(name, score, source)
         raw_best = cands and max(cands, key=lambda c: c.score)
         r.raw_sender = raw_best.value if raw_best else ""
         cands = sorted(merged.values(), key=lambda c: -c.score)
