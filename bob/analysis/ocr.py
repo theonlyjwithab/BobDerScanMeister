@@ -18,6 +18,7 @@ import re
 import shutil
 from functools import lru_cache
 from pathlib import Path
+from statistics import median
 
 import pymupdf
 
@@ -26,6 +27,9 @@ log = logging.getLogger(__name__)
 DPI = 300
 GOOD_ENOUGH = 0.6          # Anteil "echter" Wörter, ab dem keine weitere Drehung probiert wird
 MIN_QUALITY = 0.25         # darunter gilt die Erkennung als gescheitert
+FONT_NAME = "bobocr"
+MAX_GAP = 2.5              # Lücke in Zeilenhöhen, bis zu der Wörter eine Zeile bleiben; darüber sind es Spalten
+MAX_SLOPE = 0.05           # schiefer liegt kein Scan, dann ist die Zeile falsch gemessen
 
 RE_WORD = re.compile(r"[(\"„]?[A-Za-zÄÖÜäöüß][a-zäöüß]{2,}[-.,:;!?)\"“]?|[(]?\d[\d.,/:-]*[)%€]?|[A-ZÄÖÜ]{2,}[.,:]?")
 
@@ -67,13 +71,16 @@ def quality(words: list[str]) -> float:
     return good / total
 
 
-def _read(page: pymupdf.Page, tessdata: str) -> list[tuple[float, float, float, float, str]]:
-    """Seite so, wie sie gerade angezeigt wird, erkennen. Koordinaten in Anzeige-Punkten."""
+def _read(page: pymupdf.Page, tessdata: str) -> list[tuple]:
+    """Seite so, wie sie gerade angezeigt wird, erkennen.
+
+    Wörter als (x0, y0, x1, y1, Text, Block) in Lesereihenfolge, Koordinaten in Anzeige-Punkten.
+    """
     pix = page.get_pixmap(dpi=DPI, colorspace=pymupdf.csRGB, alpha=False)  # Graustufen liefert keinen Text
     pix.set_dpi(DPI, DPI)
     pdf = pix.pdfocr_tobytes(language="deu", tessdata=tessdata)
     with pymupdf.open("pdf", pdf) as ocr_doc:
-        return [tuple(w[:5]) for w in ocr_doc[0].get_text("words")]
+        return [tuple(w[:6]) for w in ocr_doc[0].get_text("words")]
 
 
 def apply(page: pymupdf.Page) -> bool:
@@ -105,17 +112,72 @@ def apply(page: pymupdf.Page) -> bool:
         page.set_rotation(original)
 
 
-def _overlay(page: pymupdf.Page, words: list[tuple[float, float, float, float, str]]) -> None:
-    """Wörter unsichtbar einsetzen (render_mode 3), in Leserichtung der aktuellen Anzeige."""
-    font = pymupdf.Font("helv")
+def _overlay(page: pymupdf.Page, words: list[tuple]) -> None:
+    """Wörter unsichtbar einsetzen (render_mode 3), in Leserichtung der aktuellen Anzeige.
+
+    Eine erkannte Zeile bekommt eine gemeinsame Schriftgröße und Grundlinie, und jedes Wort wird
+    auf seine Breite im Scan gestreckt. Sonst zerfällt sie beim Auslesen in Bruchstücke, und
+    "erstellt am 05.08.2022" oder "Seite 1 von 2" ist nicht mehr als Ganzes zu finden.
+    """
+    font = _font()
+    page.insert_font(fontname=FONT_NAME, fontbuffer=font.buffer)  # die eingebauten PDF-Schriften können kein €
     m = page.derotation_matrix
+    upright = page.rotation % 180 == 0
     shape = page.new_shape()
-    for x0, y0, x1, y1, text in words:
-        unit = font.text_length(text, 1)
-        h = y1 - y0
-        if unit <= 0 or h <= 0:
-            continue
-        size = max(3.0, min((x1 - x0) / unit, h * 1.6))
-        origin = pymupdf.Point(x0, y1 - 0.2 * h) * m
-        shape.insert_text(origin, text, fontsize=size, fontname="helv", render_mode=3, rotate=page.rotation)
+    words = [w for w in words if w[2] > w[0] and w[3] > w[1] and font.text_length(w[4], 1) > 0]
+    for line in _rows(words):
+        height = median(w[3] - w[1] for w in line)
+        natural = sum(font.text_length(w[4], 1) for w in line)
+        size = max(3.0, min(sum(w[2] - w[0] for w in line) / natural, height * 1.6))
+        baseline = _baseline(line)
+        for x0, x1, text in _pieces(line, size):
+            origin = pymupdf.Point(x0, baseline(x0)) * m
+            stretch = (x1 - x0) / font.text_length(text, size)
+            morph = pymupdf.Matrix(stretch, 1) if upright else pymupdf.Matrix(1, stretch)
+            shape.insert_text(origin, text, fontsize=size, fontname=FONT_NAME, render_mode=3,
+                              rotate=page.rotation, morph=(origin, morph))
     shape.commit()
+
+
+@lru_cache(maxsize=1)
+def _font() -> pymupdf.Font:
+    return pymupdf.Font("helv")
+
+
+def _rows(words: list[tuple]) -> list[list[tuple]]:
+    """Wörter zu Zeilen zusammenfassen: nebeneinander, gleicher Block, keine Spaltenlücke dazwischen."""
+    rows: list[list[tuple]] = []
+    for w in words:
+        last = rows[-1][-1] if rows else None
+        if last and last[5] == w[5] and w[0] > last[0]:
+            height = min(last[3] - last[1], w[3] - w[1])
+            level = abs((last[1] + last[3]) - (w[1] + w[3])) / 2 < height * 0.5
+            if level and w[0] - last[2] < height * MAX_GAP:
+                rows[-1].append(w)
+                continue
+        rows.append([w])
+    return rows
+
+
+def _pieces(line: list[tuple], size: float):
+    """Wörter und die Leerzeichen dazwischen als (x0, x1, Text), lückenlos von links nach rechts."""
+    for w, following in zip(line, [*line[1:], None]):
+        x0, x1, text = w[0], w[2], w[4]
+        if following is None:
+            yield x0, x1, text
+        elif following[0] - x1 > size * 0.1:
+            yield x0, x1, text
+            yield x1, following[0], " "
+        else:  # zu eng gemessen: Leerzeichen geht vom Wort ab
+            yield x0, following[0], text + " "
+
+
+def _baseline(line: list[tuple]):
+    """Grundlinie als Gerade durch die Wörter einer Zeile, denn Scans liegen oft etwas schief."""
+    xs = [w[0] for w in line]
+    ys = [w[3] - 0.2 * (w[3] - w[1]) for w in line]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    spread = sum((x - mx) ** 2 for x in xs)
+    slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / spread if spread else 0.0
+    slope = max(-MAX_SLOPE, min(MAX_SLOPE, slope))
+    return lambda x: my + slope * (x - mx)
