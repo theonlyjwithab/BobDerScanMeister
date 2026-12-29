@@ -176,10 +176,14 @@ async function renderQueue() {
       <span class="bi-date">${esc(fmtDate(b.created_at))}</span>
       <span class="badge st-${b.status}">${STATUS_LABEL[b.status] || b.status}</span></a></li>`;
   }).join("");
+  const open = list.filter((b) => b.status === "fehler" || (b.status === "bereit" && (!b.doc_count || b.filed_count < b.doc_count)));
   app.innerHTML = `${setupBanner()}
     <div class="page-head">
       <h1>Warteschlange</h1>
-      <label class="check"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> Erledigte anzeigen</label>
+      <div class="ph-actions">
+        <label class="check"><input type="checkbox" id="show-done" ${state.showDone ? "checked" : ""}> Erledigte anzeigen</label>
+        ${open.length ? `<button data-act="reanalyze-all" title="Offene Dokumente in allen Stapeln neu analysieren. Abgelegte bleiben unverändert.">Alles neu analysieren</button>` : ""}
+      </div>
     </div>
     ${list.length ? `<ul class="batch-list">${items}</ul>`
       : `<p class="empty">Keine offenen Stapel. Neue Scans im Eingangsordner erscheinen hier automatisch.</p>`}
@@ -733,6 +737,15 @@ app.addEventListener("click", async (e) => {
     toast(res.status === "neu" ? "Stapel zurückgeholt, wird neu analysiert" : "Stapel zurückgeholt", "ok");
     refreshStatus();
     if (state.view === "batch") { state.batch = res; renderBatch(); } else renderQueue();
+  }
+  if (act === "reanalyze-all") {
+    if (!confirm("Alle offenen Dokumente neu analysieren? Deine Korrekturen daran gehen verloren. "
+      + "Bereits abgelegte Dokumente bleiben unverändert. Bei vielen Seiten kann das eine Weile dauern.")) return;
+    const res = await guarded(() => api("POST", "/api/reanalyze"));
+    if (!res) return;
+    toast(res.batches === 1 ? "Ein Stapel wird neu analysiert" : `${res.batches} Stapel werden neu analysiert`, "ok");
+    refreshStatus();
+    if (state.view === "queue") renderQueue();
   }
   if (act === "reanalyze") {
     const question = b.docs.some((d) => d.filed)

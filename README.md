@@ -19,7 +19,9 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   deinen Angaben wieder offen. Auch was Bob daraus gelernt hat, wird zurückgenommen, außer du hast die Regel
   inzwischen von Hand geändert. Ein nach dem Ablegen verändertes PDF kommt nach `Eingang\Verworfen\YYYY-MM\`
 - **Neu analysieren** geht auch, wenn aus dem Stapel schon etwas abgelegt ist: Abgelegte Dokumente bleiben, wie sie
-  sind, die offenen werden neu getrennt und bekommen neue Vorschläge (eigene Korrekturen daran gehen verloren)
+  sind, die offenen werden neu getrennt und bekommen neue Vorschläge (eigene Korrekturen daran gehen verloren).
+  Auch Bobs eigene Texterkennung liest die offenen Seiten dabei neu. „Alles neu analysieren“ in der Warteschlange
+  macht das für alle offenen Stapel auf einmal
 - Original wandert nach `Eingang\Verarbeitet\YYYY-MM\`, sobald alle Dokumente abgelegt sind
 
 **Vorschläge (Meilenstein 2)**

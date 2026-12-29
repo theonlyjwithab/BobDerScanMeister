@@ -175,3 +175,68 @@ def test_own_text_layer_survives_reanalysis_and_undo(folders, monkeypatch):
     out = service.file_doc(b, "0")["docs"]["0"]["filed"]
     with pymupdf.open(out) as doc:
         assert "Stadtwerke Rechnung" in doc[0].get_text()
+
+
+def test_reanalyze_all_skips_filed_documents_and_finished_batches(folders):
+    inbox, _ = folders
+    client = TestClient(app)
+    letters = [letter_first_page("Stadtwerke", "03.02.2025"), letter_first_page("Sparkasse", "15.03.2025")]
+    untouched, partly = (scan(inbox, letters, f"{n}.pdf") for n in "ab")
+    done, gone, broken = (scan(inbox, letters[:1], f"{n}.pdf") for n in "cde")
+    for b in (partly, done):
+        service.set_fields(b, "0", FIELDS)
+        service.file_doc(b, "0")
+    service.discard(gone)
+    db.update(broken, status="fehler", error="kaputt")
+    service.set_fields(untouched, "1", {"subject": "Vertippt"})
+    filed, finished = copy.deepcopy(db.get(partly)["docs"]["0"]), db.get(done)
+
+    assert client.post("/api/reanalyze").json() == {"batches": 3}
+    assert [db.get(b)["status"] for b in (untouched, partly, done, gone, broken)] == \
+        ["neu", "neu", "abgelegt", "verworfen", "neu"]
+    while b := db.next_new():
+        service.analyze(b["id"])
+    assert all(db.get(b)["status"] == "bereit" for b in (untouched, partly, broken))
+    assert db.get(partly)["docs"]["0"] == filed and db.get(done) == finished
+    assert db.get(untouched)["docs"]["1"]["subject"] != "Vertippt"
+
+
+def test_reanalyze_all_with_nothing_open(folders):
+    assert TestClient(app).post("/api/reanalyze").json() == {"batches": 0}
+
+
+def test_own_text_recognition_reads_open_pages_again(folders, monkeypatch):
+    """Eine verbesserte Texterkennung wirkt beim neuen Analysieren; abgelegte Seiten behalten ihren Text."""
+    inbox, _ = folders
+    images = pymupdf.open()
+    for sender in ("Stadtwerke", "Sparkasse"):
+        with pymupdf.open(make_letter_pdf(inbox.parent / "t.pdf", [letter_first_page(sender, "03.02.2025")])) as doc:
+            pix = doc[0].get_pixmap(dpi=100)
+        page = images.new_page(width=595, height=842)
+        page.insert_image(page.rect, pixmap=pix)
+    images.save(inbox / "scan.pdf")
+    images.close()
+    read = []
+
+    def reads(text):
+        def apply(page):
+            read.append(page.number)
+            page.insert_text((60, 100), text, render_mode=3)
+            page.insert_text((270, 820), "Seite 1 von 1", render_mode=3)
+            return True
+        return apply
+    monkeypatch.setattr(ocr, "available", lambda: True)
+    monkeypatch.setattr(ocr, "apply", reads("alter Text"))
+    b = service.register(inbox / "scan.pdf")
+    service.analyze(b)
+    assert pages_of(db.get(b)) == [[0], [1]] and read == [0, 1]
+    service.set_fields(b, "0", {**FIELDS, "date": "2025-02-03"})
+    service.file_doc(b, "0")
+
+    read.clear()
+    monkeypatch.setattr(ocr, "apply", reads("neuer Text"))
+    after = again(b)
+    assert read == [1] and all(p["ocr_done"] for p in after["pages"])
+    with pymupdf.open(after["work_path"]) as doc:
+        texts = [p.get_text() for p in doc]
+    assert "alter Text" in texts[0] and "neuer Text" in texts[1] and "alter Text" not in texts[1]

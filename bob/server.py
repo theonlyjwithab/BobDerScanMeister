@@ -307,6 +307,13 @@ def restore(batch_id: int):
     return service.batch_view(b)
 
 
+@app.post("/api/reanalyze")
+def reanalyze_all():
+    count = _conflict(service.reanalyze_all)
+    worker.wake()
+    return {"batches": count}
+
+
 @app.post("/api/batches/{batch_id}/reanalyze")
 def reanalyze(batch_id: int):
     _batch_or_404(batch_id)

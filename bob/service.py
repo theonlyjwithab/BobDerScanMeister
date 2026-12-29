@@ -77,11 +77,35 @@ def register(source: Path) -> int:
 
 def _image_to_pdf(batch_id: int, source: Path) -> Path:
     work = work_dir() / f"{batch_id}.pdf"
-    with pymupdf.open(source) as img:
-        pdf_bytes = img.convert_to_pdf()
-    with pymupdf.open("pdf", pdf_bytes) as pdf:
+    with _open_source(source) as pdf:
         pdf.save(work)
     return work
+
+
+def _open_source(source: Path) -> pymupdf.Document:
+    """Scan-Datei als PDF öffnen (Bilder werden im Speicher umgewandelt)."""
+    if source.suffix.lower() not in IMAGE_EXT:
+        return pymupdf.open(source)
+    with pymupdf.open(source) as img:
+        return pymupdf.open("pdf", img.convert_to_pdf())
+
+
+def _drop_own_text(doc: pymupdf.Document, b: dict) -> None:
+    """Neue Analyse: Bobs frühere Texterkennung verwerfen, damit offene Seiten neu gelesen werden.
+
+    Nur im geöffneten Dokument: die Seiten kommen frisch aus der Scan-Datei. Abgelegte Dokumente behalten ihren Text.
+    """
+    old, source = b["pages"] or [], Path(b["source_path"])
+    filed = {i for d in (b["docs"] or {}).values() if d.get("filed") for i in d["pages"]}
+    todo = [i for i, p in enumerate(old) if p.get("ocr_done") and i not in filed]
+    if not todo or not _has_work_copy(b) or not ocr.available() or not source.exists():
+        return
+    with _open_source(source) as fresh:
+        if not fresh.page_count == doc.page_count == len(old):
+            return
+        for i in todo:
+            doc.delete_page(i)
+            doc.insert_pdf(fresh, from_page=i, to_page=i, start_at=i)
 
 
 def analyze(batch_id: int) -> None:
@@ -94,6 +118,7 @@ def analyze(batch_id: int) -> None:
     try:
         ocr_copy = None
         with pymupdf.open(b["work_path"]) as doc:
+            _drop_own_text(doc, b)
             pages = analyze_document(doc, s.blank_ink_ratio, s.blank_margin)
             if any(p.ocr_done for p in pages):
                 # neue Textebene als Arbeitskopie sichern; das Original bleibt unberührt
@@ -824,6 +849,19 @@ def reanalyze(batch_id: int) -> None:
         if b["status"] not in (db.BEREIT, db.FEHLER):
             raise ConflictError(f"Stapel ist im Status '{b['status']}'")
         db.update(batch_id, status=db.NEU, ki_pending=0)
+
+
+def reanalyze_all() -> int:
+    """Alle Stapel mit offenen Dokumenten neu analysieren lassen. Liefert deren Anzahl."""
+    count = 0
+    with _mutex:
+        for b in db.list_batches(include_done=False):
+            docs = (b["docs"] or {}).values()
+            if b["status"] not in (db.BEREIT, db.FEHLER) or (docs and all(d.get("filed") for d in docs)):
+                continue
+            reanalyze(b["id"])
+            count += 1
+    return count
 
 
 # --------------------------------------------------------------------------- Lokale KI
