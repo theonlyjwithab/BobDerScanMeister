@@ -3,7 +3,8 @@
 Reihenfolge der Quellen (stärkste zuerst):
   Absender:  bekannter Absender aus dem Archiv im Text > Rücksendezeile > Briefkopf
   Kategorie: Ordner des bekannten Absenders im Archiv > Dokumenttyp > Stichwörter
-  Betreff:   Dokumenttyp mit Vorlage > Kassenbon (teuerster Artikel) > Überschrift
+  Betreff:   Dokumenttyp mit Vorlage > Kassenbon (teuerster Artikel) > Betreffzeile > Überschrift;
+             nie der Absender selbst
 Was hier unsicher bleibt, kann die lokale KI ergänzen.
 """
 from __future__ import annotations
@@ -12,7 +13,8 @@ import re
 import statistics
 from dataclasses import dataclass, field
 
-from bob.analysis.pages import RE_SALUTATION, PageInfo
+from bob.analysis.pages import RE_PLZ_LINE, RE_SALUTATION, Line, PageInfo
+from bob.rules import extract_identifiers, only_sender
 
 # --------------------------------------------------------------------------- Hilfen
 
@@ -56,13 +58,17 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", " ", s.lower()).strip()
 
 
-def heading_lines(page: PageInfo, top: float = 0.45) -> list[str]:
+def heading_rows(page: PageInfo, top: float = 0.45) -> list[Line]:
     """Auffällige Zeilen: größere Schrift als üblich und im oberen Seitenteil."""
     sizes = [l[4] for l in page.lines if l[4] > 0]
     if not sizes:
         return []
     median = statistics.median(sizes)
-    return [l[5] for l in page.lines if l[1] < page.height * top and l[4] >= median * 1.15 and len(l[5]) > 3]
+    return [l for l in page.lines if l[1] < page.height * top and l[4] >= median * 1.15 and len(l[5]) > 3]
+
+
+def heading_lines(page: PageInfo) -> list[str]:
+    return [l[5] for l in heading_rows(page)]
 
 
 # --------------------------------------------------------------------------- Absender
@@ -298,6 +304,77 @@ def detect_doc_type(page: PageInfo) -> tuple[DocType, str, float] | None:
     return best
 
 
+# --------------------------------------------------------------------------- Betreff aus dem Brieftext
+
+RE_SUBJECT_LABEL = re.compile(r"^(?:Betreff|Betrifft|Betr\.)\s*:?\s+(?=\S)", re.I)
+RE_GREETING = re.compile(r"^(Sehr\s+geehrte|Guten\s+Tag|Liebe[rs]?\s|Hallo\b)", re.I)
+RE_REFERENCE = re.compile(r"^(ihre?|unsere?)?\s*(zeichen|nachricht|[\w\-]*(nummer|nr\.?|zeichen))\s*(vom\b|:|\d|$)", re.I)
+RE_DATE_LINE = re.compile(r"(^|\b(den|datum:?|vom)\s+|,\s*)\d{1,2}\.\s?(\d{1,2}\.|[A-Za-zä]+)\s?\d{2,4}$", re.I)
+RE_COMPANY_END = re.compile(r"\b(gmbh|mbh|ag|kg|ohg|gbr|ug|se|eg|kgaa|e\.\s?v\.?)$", re.I)
+
+
+def _short(text: str) -> str:
+    """Höchstens fünf Wörter, nicht mitten in 'vom', 'für' usw. abgeschnitten."""
+    words = text.split()[:5]
+    while len(words) > 1 and (words[-1].lower() in SMALL_WORDS or re.fullmatch(r"\d{1,2}\.", words[-1])):
+        words.pop()
+    return " ".join(words).strip(" ,;:-–")
+
+
+def subject_line(page: PageInfo) -> str | None:
+    """Betreffzeile: mit "Betreff:" beschriftet oder der kurze Absatz direkt über der Anrede."""
+    for l in page.lines:
+        m = RE_SUBJECT_LABEL.match(l[5])
+        if m and l[1] < page.height * 0.6:
+            return l[5][m.end():]
+    greeting = next((l for l in page.lines if RE_GREETING.match(l[5]) and l[1] < page.height * 0.7), None)
+    if greeting is None:
+        return None
+    above = sorted((l for l in page.lines if l[1] < greeting[1] - 4 and abs(l[0] - greeting[0]) <= 15),
+                   key=lambda l: -l[1])
+    if not above or greeting[1] - above[0][1] > 60:
+        return None
+    block = [above[0]]
+    for l in above[1:]:
+        if block[-1][1] - l[1] > max(l[4], 8) * 1.8:
+            break
+        block.append(l)
+    if len(block) > 3 or any(RE_SALUTATION.match(l[5]) or RE_PLZ_LINE.match(l[5]) for l in block):
+        return None  # Fließtext oder Anschrift
+    for l in reversed(block):
+        t = l[5]
+        if len(t) > 3 and not (RE_ONLY_NUMBERS.match(t) or RE_REFERENCE.match(t) or RE_CONTACT.search(t)
+                               or RE_DATE_LINE.search(t) and len(t.split()) <= 4):
+            return t
+    return None
+
+
+def _in_letterhead(page: PageInfo, line: Line) -> bool:
+    """Bei Briefen: alles über der Anschrift und die Anschrift selbst. Dort steht nie der Betreff."""
+    if not page.address:
+        return False
+    zone = [l for l in page.lines if page.height * 0.08 < l[1] < page.height * 0.40 and l[0] < page.width * 0.55]
+    start = next((l for l in zone if RE_SALUTATION.match(l[5])), None)
+    if start is None:
+        return False
+    end = next((l for l in zone if l[1] > start[1] and abs(l[0] - start[0]) < 25 and RE_PLZ_LINE.match(l[5])), start)
+    return line[1] < start[1] - 2 or (line[0] < page.width * 0.55 and line[1] <= end[1])
+
+
+def free_subject(page: PageInfo, names: list[str]) -> tuple[str, str] | None:
+    """(Betreff, Herkunft) für Dokumente ohne erkannten Typ. names: alle Namen des Absenders."""
+    line = subject_line(page)
+    found = [(line, "Betreffzeile")] if line else []
+    found += [(l[5], "Überschrift") for l in heading_rows(page)
+              if not _in_letterhead(page, l) and not RE_CONTACT.search(l[5])
+              and not (l[1] < page.height * 0.25 and RE_COMPANY_END.search(l[5]))]
+    for text, source in found:
+        # auch gekürzt prüfen: "Stadtwerke Musterstadt Energie und Wasser Rechnung" darf nicht zum Namen werden
+        if _short(text) and not only_sender(text, names) and not only_sender(_short(text), names):
+            return _short(text), source
+    return None
+
+
 # --------------------------------------------------------------------------- Kassenbon
 
 RE_PRICE = re.compile(r"(-?\d{1,5}[,.]\d{2})\s*(?:€|EUR)?\s*[A-Z*]?\s*$")
@@ -470,10 +547,15 @@ def recognize(pages: list[PageInfo], categories: list[str], known: dict[str, lis
         if dt[2] < 2:
             r.unsure.append("subject")
     else:
-        heads = [h for h in heading_lines(first) if _norm(h) != _norm(r.sender) and not RE_CONTACT.search(h)]
-        if heads:
-            r.subject = " ".join(heads[0].split()[:5])
-            r.hints["subject"] = "Überschrift"
+        rl = return_line(first)
+        names = [r.sender, r.raw_sender, name_from_return_line(rl) if rl else "",
+                 *(c.value for c in cands if c.score >= LEARNED_SCORE)]
+        own = rules.find(r.sender) if rules and r.sender else None
+        if own:
+            names += [own.name, *own.aliases]
+        free = free_subject(first, [n for n in names if n])
+        if free:
+            r.subject, r.hints["subject"] = free
         r.unsure.append("subject")
     r.ctx = context(r.subject, first.text, doc_year)
     learned_subject = rules.subject_for(r.sender, r.doc_type, r.ctx) if rules and r.sender else None
@@ -506,5 +588,4 @@ def recognize(pages: list[PageInfo], categories: list[str], known: dict[str, lis
 
 
 def _identifiers(text: str) -> set[str]:
-    from bob.rules import extract_identifiers  # spät importieren: rules hängt nicht von der Analyse ab
     return extract_identifiers(text)

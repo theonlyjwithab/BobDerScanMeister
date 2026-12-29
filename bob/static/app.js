@@ -371,7 +371,7 @@ function tile(b, i, locked) {
 const HINT_LABEL = {
   "Rücksendezeile": "aus der Rücksendezeile", "Briefkopf": "aus dem Briefkopf",
   "bekannter Absender": "bekannter Absender", "KI": "Vorschlag der KI", "von dir": "",
-  "Stichwörter": "aus Stichwörtern", "Überschrift": "aus der Überschrift", "teuerster Artikel": "teuerster Artikel",
+  "Stichwörter": "aus Stichwörtern", "Überschrift": "aus der Überschrift", "Betreffzeile": "aus der Betreffzeile", "teuerster Artikel": "teuerster Artikel",
   "Kassenbon": "Kassenbon", "gelernter Absender": "gelernter Absender", "gelernt": "gelernt",
   "deine Korrektur": "aus deiner Korrektur", "gelernte Vorlage": "gelernte Betreff-Vorlage",
 };

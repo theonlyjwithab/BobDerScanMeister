@@ -211,6 +211,8 @@ Entschieden am 14.12.2026:
   (≥ 0,92). Am Beispiel-Stapel: verschiedene Dokumente höchstens 0,55, derselbe Brief mit 10 % OCR-Fehlern
   mindestens 0,88. Ein Datei-Hash ist nicht nötig: identische Dateien erkennt schon der Stapel-Hash
 - Lernen (4.9): Betreff-Vorlagen werden nur gelernt, wenn der Nutzer den Betreff geändert hat
+- Absender ist kein Betreff (29.12.2026): Nennt ein Vorschlag nur den Absender, wird er verworfen, egal ob er aus
+  Überschrift, KI oder einer gelernten Vorlage stammt; lieber bleibt das Feld leer. Von Hand eingetragen geht es weiterhin
 - Trennhinweise (4.9, 16.12.2026): Bob merkt sich die Seitenzahlen der letzten 10 abgelegten Dokumente
   je Absender und Dokumenttyp. Sind mindestens 3 davon da und 80 % gleich lang, gibt das bei
   **unsicheren** Trennstellen eine Stimme von ±1,5: Ist ein Dokument länger als üblich, spricht das

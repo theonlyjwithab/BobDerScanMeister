@@ -32,7 +32,9 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   („erstellt am“) und findet das Datum im nächsten Brief dort wieder, auch wenn der Scan verrutscht ist
 - **Absender:** bekannte Absender aus dem Archiv > Rücksendezeile über dem Anschriftenfeld > Briefkopf
 - **Betreff:** Dokumenttypen mit Vorlage (z. B. „Lohnsteuerbescheinigung 2023“, „Bezügemitteilung
-  2020-04“, „Einkommensteuerbescheid 2024“), bei Kassenbons der teuerste Artikel, sonst die Überschrift
+  2020-04“, „Einkommensteuerbescheid 2024“), bei Kassenbons der teuerste Artikel, sonst die
+  Betreffzeile über der Anrede oder die Überschrift. Der Absender selbst (auch Teile, Abkürzung, gelernte
+  Schreibweisen) wird nie vorgeschlagen; findet sich nichts anderes, bleibt das Feld leer
 - **Kategorie:** Ordner des bekannten Absenders im Archiv > Dokumenttyp > Stichwörter
 - Unter jedem Feld steht, woher der Vorschlag kommt; unsichere Felder sind orange markiert
 - **Lokale KI** (llama.cpp + Qwen3.5-4B, komplett offline) ergänzt nur, was die Regeln unsicher lassen,

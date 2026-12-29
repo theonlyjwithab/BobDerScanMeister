@@ -31,13 +31,13 @@ def folders(tmp_path):
     return inbox, arch
 
 
-def make_letter_pdf(path: Path, pages: list[list[tuple[float, float, str]]]) -> Path:
-    """PDF mit Textzeilen an festen Positionen (x, y, Text) je Seite, A4."""
+def make_letter_pdf(path: Path, pages: list[list[tuple]]) -> Path:
+    """PDF mit Textzeilen an festen Positionen (x, y, Text[, Schriftgröße]) je Seite, A4."""
     doc = pymupdf.open()
     for lines in pages:
         page = doc.new_page(width=595, height=842)
-        for x, y, text in lines:
-            page.insert_text((x, y), text, fontsize=10, fontname="helv")
+        for x, y, text, *size in lines:
+            page.insert_text((x, y), text, fontsize=size[0] if size else 10, fontname="helv")
     doc.save(path)
     doc.close()
     return path

@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from bob.llm import LocalLLM
+from bob.rules import only_sender
 
 SYSTEM = (
     "Du hilfst dabei, eingescannte private Post (deutsche Briefe, Rechnungen, Bescheide, Kassenbons) "
@@ -27,11 +28,13 @@ def examples_block(examples: list[dict]) -> str:
     parts = ["Zur Orientierung: so wurden ähnliche Dokumente bisher abgelegt. Übernimm daraus Schreibweise "
              "und Stil, aber nur, was auch zu DIESEM Dokument passt (anderer Absender, anderes Jahr usw. beachten)."]
     for n, e in enumerate(examples, 1):
+        # Alte Ablagen mit dem Absender als Betreff sind dafür kein Vorbild
+        subject = "" if only_sender(e["subject"], [e["sender"]]) else f", betreff: {e['subject']!r}"
         parts.append(f"""Beispiel {n}:
 <<<
 {_clip(e["excerpt"], 600)}
 >>>
--> absender: {e["sender"]!r}, kategorie: {e["category"]!r}, betreff: {e["subject"]!r}""")
+-> absender: {e["sender"]!r}, kategorie: {e["category"]!r}{subject}""")
     return "\n\n".join(parts) + "\n\n"
 
 
@@ -48,6 +51,8 @@ def suggest_fields(llm: LocalLLM, text: str, categories: list[str], known_sender
 - kategorie: genau eine aus: {", ".join(categories)}
 - betreff: 2 bis 5 Wörter, worum es geht, z. B. "Stromabrechnung 2025", "Kündigung Mobilfunkvertrag",
   "Kfz-Versicherung Beitrag 2024". Kein Datum im Format TT.MM.JJJJ. Bei Kassenbons: der teuerste Artikel.
+  Der Betreff nennt das Thema, NIE nur den Absender oder einen Teil seines Namens: bei einem Brief der
+  Telekom also nicht "Telekom", sondern z. B. "Mobilfunkrechnung" oder "Vertragsverlängerung".
 
 Bekannte Absender: {known}
 Vorschlag der Regeln (kann falsch oder leer sein): {hint}
