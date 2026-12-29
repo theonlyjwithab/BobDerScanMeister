@@ -46,6 +46,7 @@ class PageInfo:
     pagenum: tuple[int, int | None] | None = None  # (Seite, von)
     address: bool = False      # Anschriftenfeld erkannt
     closing: bool = False      # Grußformel erkannt
+    pdf_rotation: int = 0      # im PDF hinterlegte Drehung; die Koordinaten der Zeilen sind ohne sie
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -67,7 +68,7 @@ def analyze_document(doc: pymupdf.Document, blank_ink_ratio: float, blank_margin
 
 def analyze_page(page: pymupdf.Page, index: int, blank_ink_ratio: float, blank_margin: float) -> PageInfo:
     rect = page.rect
-    info = PageInfo(index=index, width=rect.width, height=rect.height)
+    info = PageInfo(index=index, width=rect.width, height=rect.height, pdf_rotation=page.rotation)
 
     info.ink = ink_ratio(page, blank_margin)
     if not page.get_text("text").strip() and info.ink >= blank_ink_ratio and ocr.available():

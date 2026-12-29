@@ -258,6 +258,20 @@ def put_fields(batch_id: int, key: str, body: FieldsIn):
     return service.batch_view(_conflict(service.set_fields, batch_id, key, values))
 
 
+class MarkIn(BaseModel):
+    page: int
+    box: tuple[float, float, float, float]  # x0, y0, x1, y1 als Anteil des Seitenbilds
+
+
+@app.post("/api/batches/{batch_id}/docs/{key}/mark-date")
+def mark_date(batch_id: int, key: str, body: MarkIn):
+    _batch_or_404(batch_id)
+    try:
+        return service.batch_view(_conflict(service.mark_date, batch_id, key, body.page, body.box))
+    except service.MarkError as e:
+        raise HTTPException(422, str(e)) from e
+
+
 @app.post("/api/batches/{batch_id}/docs/{key}/file")
 def file_doc(batch_id: int, key: str):
     _batch_or_404(batch_id)
@@ -311,6 +325,7 @@ class SenderRuleIn(BaseModel):
     identifiers: list[str] = []
     subjects: dict[str, dict] = {}
     pages: dict[str, list[int]] = {}
+    dates: dict[str, dict] = {}
     count: int = 0
 
 
@@ -342,6 +357,7 @@ def _put_sender_rule(name: str, body: SenderRuleIn):
     rule.identifiers = [i for i in dict.fromkeys(x.strip() for x in body.identifiers) if i]
     rule.subjects = {k: v for k, v in body.subjects.items() if isinstance(v, dict) and v.get("template")}
     rule.pages = rules.clean_pages(body.pages)
+    rule.dates = rules.clean_dates(body.dates)
     rules.save(r)
     service.resuggest()
     return asdict(r)

@@ -392,6 +392,7 @@ function fieldsForm(d, filed, readonly = filed) {
         <button type="button" data-date="day" title="Tag im Kalender wählen">Kalender</button>
         <button type="button" data-date="month" title="Tag weglassen">nur Monat</button>
         <button type="button" data-date="year" title="Tag und Monat weglassen">nur Jahr</button>
+        <button type="button" data-date="mark" title="Zeig Bob, wo das Datum im Scan steht. Er merkt sich das beim Ablegen.">Im Scan markieren</button>
         <input type="date" data-date="picker" tabindex="-1" aria-hidden="true">
       </div>`}
     </div>
@@ -406,6 +407,7 @@ function fieldsForm(d, filed, readonly = filed) {
     ${d.date_source === "scan" && !filed ? `<small class="warn span2">Kein Datum im Dokument gefunden, Scan-Datum eingesetzt. Bitte prüfen.</small>` : ""}
     ${d.date_source === "monat" && !filed ? `<small class="muted span2">Im Dokument stehen nur Monat und Jahr.</small>` : ""}
     ${d.date_source === "jahr" && !filed ? `<small class="warn span2">Im Dokument steht nur eine Jahreszahl. Bitte prüfen.</small>` : ""}
+    ${filed ? "" : dateRuleHint(d)}
     <label class="span2 ${unsureCls(d, "subject", filed)}">Betreff
       <input name="subject" value="${esc(d.subject)}" maxlength="80" placeholder="2–5 Wörter, z. B. Stromabrechnung 2026" ${dis}>
       ${hintFor(d, "subject", filed)}
@@ -420,6 +422,16 @@ function fieldsForm(d, filed, readonly = filed) {
       ${readonly ? "" : `<button type="submit" class="primary" title="Ablegen (Enter)">Ablegen</button>`}
     </div>
   </form>`;
+}
+
+/** Woher das Datum kommt, wenn es markiert oder nach einer gelernten Markierung gefunden wurde. */
+function dateRuleHint(d) {
+  const where = esc((d.hints || {}).date);
+  if (d.date_source === "regel") return `<small class="muted span2">Gelernt: Datum ${where}.</small>`;
+  if (d.date_source === "stelle") return `<small class="warn span2">Datum an der gelernten Stelle gefunden. Bitte prüfen.</small>`;
+  if (d.date_source !== "markiert") return "";
+  return d.date_mark ? `<small class="muted span2">Im Scan markiert. Beim Ablegen merkt sich Bob: Datum ${where}.</small>`
+    : `<small class="warn span2">Im Scan markiert. Bob kann sich diese Stelle aber nicht merken.</small>`;
 }
 
 function unsureCls(d, field, filed) {
@@ -450,6 +462,7 @@ app.addEventListener("click", (e) => {
   const what = e.target.closest("button[data-date]")?.dataset.date;
   if (!what) return;
   const form = e.target.closest("form.fields");
+  if (what === "mark") { openLightbox(Number(form.dataset.key), true); return; }
   const iso = form.elements.date.value;
   if (what === "month" && iso.length > 7) setDate(form, iso.slice(0, 7));
   if (what === "year" && iso.length > 4) setDate(form, iso.slice(0, 4));
@@ -507,6 +520,7 @@ function syncForm(form, d) {
       }
       el.value = value;
       el.dataset.synced = value;
+      if (f === "date") form.querySelector('[data-date="text"]').value = dateText(value);
     }
     if (f === "date") continue;
     const label = el.closest("label");
@@ -588,7 +602,7 @@ app.addEventListener("submit", async (e) => {
     const old = Object.fromEntries(state.batch.docs.map((d) => [d.key, d]));
     state.batch = await api("POST", `/api/batches/${state.batch.id}/docs/${key}/file`);
     const n = state.batch.docs.filter((d) => d.key !== key && !d.filed && old[d.key] &&
-      LEARN_FIELDS.some((f) => d[f] !== old[d.key][f])).length;
+      ["date", ...LEARN_FIELDS].some((f) => d[f] !== old[d.key][f])).length;
     toast(n ? `Abgelegt. ${n} weitere${n === 1 ? "s Dokument" : " Dokumente"} angepasst.` : "Abgelegt", "ok");
     renderBatch();
     focusNextOpen(key);
@@ -680,9 +694,22 @@ app.addEventListener("click", async (e) => {
 
 const lb = document.getElementById("lightbox");
 
-function openLightbox(page) {
+function openLightbox(page, marking = false) {
   state.lightbox = page;
   lb.hidden = false;
+  setMarking(marking);
+}
+
+/** Offenes Dokument, zu dem die gezeigte Seite gehört: nur dort lässt sich das Datum markieren. */
+function markableDoc() {
+  const b = state.batch;
+  return b.status === "bereit" ? b.docs.find((d) => !d.filed && d.pages.includes(state.lightbox)) : undefined;
+}
+
+function setMarking(on) {
+  lb.classList.toggle("marking", on);
+  lb.querySelector(".lb-mark").textContent = on ? "Markieren abbrechen" : "Datum markieren";
+  lb.querySelector(".lb-box").hidden = true;
   showLightboxPage();
 }
 
@@ -693,8 +720,11 @@ function showLightboxPage() {
   const img = lb.querySelector("img");
   img.src = `/api/batches/${b.id}/pages/${i}.png?w=1100`;
   img.style.transform = `rotate(${rot}deg)${rot % 180 ? " scale(0.72)" : ""}`;
-  lb.querySelector("figcaption").textContent =
-    `Seite ${i + 1} von ${b.layout.length}${b.layout[i].blank ? " · als leer erkannt" : ""}`;
+  const doc = markableDoc();
+  lb.querySelector(".lb-mark").hidden = !doc;
+  if (!doc) lb.classList.remove("marking");
+  lb.querySelector("figcaption").textContent = lb.classList.contains("marking")
+    ? "Zieh mit der Maus einen Rahmen um das richtige Datum" : `Seite ${i + 1} von ${b.layout.length}${b.layout[i].blank ? " · als leer erkannt" : ""}`;
 }
 
 function closeLightbox() {
@@ -704,7 +734,8 @@ function closeLightbox() {
 
 lb.addEventListener("click", (e) => {
   const a = e.target.closest("[data-lb]")?.dataset.lb;
-  if (a === "close" || e.target === lb) closeLightbox();
+  if (a === "mark") return setMarking(!lb.classList.contains("marking"));
+  if (a === "close" || (e.target === lb && !lb.classList.contains("marking"))) closeLightbox();
   if (a === "prev") stepLightbox(-1);
   if (a === "next") stepLightbox(1);
 });
@@ -712,7 +743,64 @@ lb.addEventListener("click", (e) => {
 function stepLightbox(delta) {
   const n = state.batch.layout.length;
   state.lightbox = Math.max(0, Math.min(n - 1, state.lightbox + delta));
-  showLightboxPage();
+  setMarking(lb.classList.contains("marking") && !!markableDoc());
+}
+
+// ---- Datum markieren: Rahmen auf der gezeigten Seite ziehen
+
+const MIN_BOX = 6; // Pixel; kleiner ist ein versehentlicher Klick
+
+lb.querySelector("img").addEventListener("pointerdown", (e) => {
+  if (!lb.classList.contains("marking") || e.button !== 0) return;
+  e.preventDefault();
+  const img = e.currentTarget;
+  const area = img.getBoundingClientRect(); // so, wie die Seite gedreht zu sehen ist
+  const box = lb.querySelector(".lb-box");
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const start = [e.clientX, e.clientY];
+  let r = null;
+  const move = (ev) => {
+    const x = clamp(ev.clientX, area.left, area.right);
+    const y = clamp(ev.clientY, area.top, area.bottom);
+    r = [Math.min(start[0], x), Math.min(start[1], y), Math.max(start[0], x), Math.max(start[1], y)];
+    box.hidden = false;
+    Object.assign(box.style, { left: `${r[0]}px`, top: `${r[1]}px`, width: `${r[2] - r[0]}px`, height: `${r[3] - r[1]}px` });
+  };
+  const stop = (ev) => {
+    img.removeEventListener("pointermove", move);
+    img.removeEventListener("pointerup", stop);
+    img.removeEventListener("pointercancel", stop);
+    if (ev.type === "pointercancel" || !r || r[2] - r[0] < MIN_BOX || r[3] - r[1] < MIN_BOX) { box.hidden = true; return; }
+    const u = [(r[0] - area.left) / area.width, (r[2] - area.left) / area.width];
+    const v = [(r[1] - area.top) / area.height, (r[3] - area.top) / area.height];
+    saveMark(u, v);
+  };
+  img.setPointerCapture(e.pointerId);
+  img.addEventListener("pointermove", move);
+  img.addEventListener("pointerup", stop);
+  img.addEventListener("pointercancel", stop);
+});
+
+/** u, v: Rahmen als Anteil der gezeigten Seite, waagerecht und senkrecht. */
+async function saveMark(u, v) {
+  const page = state.lightbox;
+  const doc = markableDoc();
+  if (!doc) return;
+  // Drehung der Anzeige zurückrechnen: der Server kennt das ungedrehte Seitenbild
+  const flip = ([a, b]) => [1 - b, 1 - a];
+  const [x, y] = { 0: [u, v], 90: [v, flip(u)], 180: [flip(u), flip(v)], 270: [flip(v), u] }[state.batch.layout[page].rotate || 0];
+  await flushAll();
+  const res = await guarded(() => api("POST", `/api/batches/${state.batch.id}/docs/${doc.key}/mark-date`,
+    { page, box: [x[0], y[0], x[1], y[1]] }));
+  lb.querySelector(".lb-box").hidden = true;
+  if (!res || !state.batch || state.batch.id !== res.id) return;
+  state.batch = res;
+  closeLightbox();
+  renderBatch();
+  const d = res.docs.find((k) => k.key === doc.key);
+  toast(`Datum ${dateText(d.date)} übernommen`, "ok");
+  const form = app.querySelector(`form.fields[data-key="${doc.key}"]`);
+  if (form) focusForm(form);
 }
 
 document.addEventListener("keydown", (e) => {
@@ -788,7 +876,7 @@ async function showSettings() {
     <section class="settings rules-section">
       <fieldset><legend>Gelernte Regeln</legend>
         <p class="muted">Bob lernt beim Ablegen: Schreibweisen und Merkmale (Webadresse, IBAN, USt-IdNr.) eines
-          Absenders, seine Kategorie, Betreff-Vorlagen und die übliche Seitenzahl je Dokumenttyp (hilft beim Trennen). Hier kannst du alles prüfen, ändern und löschen.
+          Absenders, seine Kategorie, Betreff-Vorlagen, wo das Datum steht (wenn du es im Scan markierst) und die übliche Seitenzahl je Dokumenttyp (hilft beim Trennen). Hier kannst du alles prüfen, ändern und löschen.
           Archiv-Index für die Dubletten-Suche: ${state.status ? state.status.archive_indexed : 0} Dokumente.</p>
         <div class="row">
           <input type="search" id="rules-filter" placeholder="Absender suchen …">
@@ -980,6 +1068,10 @@ async function renderRules(data) {
           <b>${esc(k === "*" ? "sonstige" : k)}</b> ${esc(seen)}
           <button data-rule-del="pages" data-key="${esc(k)}" data-name="${esc(x.name)}" title="Entfernen">×</button></span>`;
       }).join("");
+      const dates = Object.entries(x.dates || {}).map(([k, v]) =>
+        `<span class="chip"><b>${esc(k === "*" ? "sonstige" : k)}</b> ${v.label
+          ? `${v.where === "oben" ? "unter" : "nach"} „${esc(v.label)}“` : "an der markierten Stelle"}
+          <button data-rule-del="date" data-key="${esc(k)}" data-name="${esc(x.name)}" title="Entfernen">×</button></span>`).join("");
       return `<div class="rule" data-name="${esc(x.name)}">
         <div class="rule-head">
           <input name="rule-name" value="${esc(x.name)}" title="Name = Ordnername im Archiv">
@@ -991,6 +1083,7 @@ async function renderRules(data) {
         ${x.aliases.length ? `<div class="chips"><span class="muted">Schreibweisen:</span> ${chips(x.aliases, "alias", x.name)}</div>` : ""}
         ${x.identifiers.length ? `<div class="chips"><span class="muted">Merkmale:</span> ${chips(x.identifiers, "identifier", x.name)}</div>` : ""}
         ${subjects ? `<div class="chips"><span class="muted">Betreff-Vorlagen:</span> ${subjects}</div>` : ""}
+        ${dates ? `<div class="chips"><span class="muted">Datum steht:</span> ${dates}</div>` : ""}
         ${pages ? `<div class="chips"><span class="muted">Seitenzahl:</span> ${pages}</div>` : ""}
       </div>`;
     }).join("");
@@ -1022,6 +1115,7 @@ app.addEventListener("click", async (e) => {
     if (kind === "identifier") r.identifiers.splice(i, 1);
     if (kind === "subject") delete r.subjects[del.dataset.key];
     if (kind === "pages") delete r.pages[del.dataset.key];
+    if (kind === "date") delete r.dates[del.dataset.key];
   });
 });
 

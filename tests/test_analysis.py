@@ -83,6 +83,17 @@ def test_not_a_document_month(tmp_path, line):
     assert d is None or score < fields.MIN_SCORE
 
 
+def test_statement_number_is_not_a_month(tmp_path):
+    """"Nr." steht mit Abstand vor "1/2022", das Datum hat ein Leerzeichen zu viel."""
+    old = (230, 360, "alter Kontostand vom 05.08.2021")
+    number = [(330, 160, "Kontoauszug"), (500, 160, "Nr."), (540, 160, "1/2022")]
+    pdf = make_letter_pdf(tmp_path / "a.pdf", [[*number, (330, 174, "erstellt am 05.08 .2022 21:17"), old]])
+    assert fields.document_date(analyze(pdf))[0] == date(2022, 8, 5)
+    for lines in (number, [(330, 160, "Kontoauszug 1/2022")]):
+        pdf = make_letter_pdf(tmp_path / "b.pdf", [[*lines, old]])
+        assert fields.document_date(analyze(pdf))[1] < fields.MIN_SCORE
+
+
 @pytest.mark.parametrize("line, value, source", [
     ("Abrechnung 02/2023", "2023-02", "monat"),
     ("Datum: 03.2026", "2026-03", "monat"),

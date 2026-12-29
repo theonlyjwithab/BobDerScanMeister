@@ -7,6 +7,8 @@ Pro Absender (Name = Ordnername im Archiv):
   subjects     Betreff-Vorlage je Dokumenttyp, z. B. {"Gehaltsabrechnung": "Gehaltsabrechnung {zeitraum}"}
   pages        Seitenzahlen der zuletzt abgelegten Dokumente je Dokumenttyp, z. B. {"Bezügemitteilung": [2, 2, 2]}.
                Sind sie sich einig, hilft das bei unsicheren Trennstellen ("meist 2 Seiten").
+  dates        im Scan markiertes Datum je Dokumenttyp: Beschriftung, Genauigkeit und ungefähre Stelle,
+               z. B. {"Kontoauszug": {"label": "erstellt am", ...}} (siehe analysis/marks.py)
 
 Ein Merkmal, das bei zwei verschiedenen Absendern auftaucht (z. B. die eigene IBAN), wird gesperrt.
 Gespeichert in <Programmdaten>/rules.yaml, lesbar und von Hand änderbar.
@@ -47,6 +49,7 @@ class SenderRule:
     identifiers: list[str] = field(default_factory=list)
     subjects: dict[str, dict] = field(default_factory=dict)  # Dokumenttyp -> {"template", "count"}
     pages: dict[str, list[int]] = field(default_factory=dict)  # Dokumenttyp -> letzte Seitenzahlen
+    dates: dict[str, dict] = field(default_factory=dict)  # Dokumenttyp -> wo das Datum steht
     count: int = 0
 
     def typical_pages(self, doc_type: str) -> int | None:
@@ -102,6 +105,10 @@ class Rules:
         if not entry or (not doc_type and entry.get("count", 0) < ANY_TYPE_MIN_COUNT):
             return None
         return fill_template(entry["template"], ctx)
+
+    def date_rule(self, sender: str, doc_type: str) -> dict | None:
+        r = self.find(sender)
+        return r.dates.get(doc_type or ANY_TYPE) if r else None
 
     # ---- Lernen
 
@@ -159,6 +166,8 @@ class Rules:
             rule.identifiers += [i for i in other.identifiers if i not in rule.identifiers]
             for k, v in other.subjects.items():
                 rule.subjects.setdefault(k, v)
+            for k, v in other.dates.items():
+                rule.dates.setdefault(k, v)
             for k, v in other.pages.items():
                 rule.pages[k] = (v + rule.pages.get(k, []))[-PAGES_KEEP:]
             rule.count += other.count
@@ -276,7 +285,8 @@ def parse(text: str) -> Rules:
             name=str(s["name"]).strip(), category=str(s.get("category") or ""),
             aliases=[str(a) for a in s.get("aliases") or []],
             identifiers=[str(i) for i in s.get("identifiers") or []],
-            subjects=subjects, pages=clean_pages(s.get("pages")), count=int(s.get("count") or 0),
+            subjects=subjects, pages=clean_pages(s.get("pages")),
+            dates=clean_dates(s.get("dates")), count=int(s.get("count") or 0),
         ))
     return Rules(senders=senders, blocked_identifiers=[str(b) for b in raw.get("blocked_identifiers") or []])
 
@@ -290,6 +300,20 @@ def clean_pages(raw) -> dict[str, list[int]]:
             nums = [int(x) for x in v if isinstance(x, (int, str)) and str(x).isdigit() and int(x) > 0]
             if nums:
                 out[str(k)] = nums[-PAGES_KEEP:]
+    return out
+
+
+def clean_dates(raw) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        try:
+            out[str(k)] = {"label": str(v.get("label") or ""), "where": str(v.get("where") or ""),
+                           "precision": v["precision"] if v.get("precision") in ("monat", "jahr") else "tag",
+                           "x": float(v["x"]), "y": float(v["y"]), "page": int(v.get("page") or 0)}
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue  # von Hand verändert und unbrauchbar
     return out
 
 
@@ -320,6 +344,8 @@ def merge(base: Rules, other: Rules) -> Rules:
         r.identifiers += [i for i in o.identifiers if i not in r.identifiers]
         for k, v in o.subjects.items():
             r.subjects.setdefault(k, v)
+        for k, v in o.dates.items():
+            r.dates.setdefault(k, v)
         for k, v in o.pages.items():
             r.pages[k] = (r.pages.get(k, []) + v)[-PAGES_KEEP:]
         r.count += o.count

@@ -214,6 +214,13 @@ html.review-mode { scroll-snap-type: y proximity; scroll-padding-top: calc(var(-
   background: rgba(255,255,255,.12); color: white;
 }
 .lightbox button:hover { background: rgba(255,255,255,.24); }
+.lightbox .lb-mark {
+  position: absolute; top: 24px; left: 24px; width: auto; height: auto; padding: 8px 16px; border-radius: 999px; font-size: .95rem;
+}
+.lightbox .lb-mark[hidden], .lb-box[hidden] { display: none; }
+.lightbox.marking .lb-mark { background: var(--accent); }
+.lightbox.marking img { cursor: crosshair; touch-action: none; }
+.lb-box { position: fixed; border: 2px solid var(--accent); background: rgba(31, 111, 235, .18); pointer-events: none; }
 .lb-close { position: absolute; top: 16px; right: 20px; }
 
 /* Meldungen */
