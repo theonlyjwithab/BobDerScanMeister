@@ -218,6 +218,9 @@ Entschieden am 14.12.2026:
   gesetzte Stellen bleiben, die Stelle bleibt zur Kontrolle markiert. Gilt für neue Stapel und für
   offene Stapel, aus denen noch nichts abgelegt ist. Am Beispiel-Stapel ändert sich nach dem Lernen
   nichts an der (richtigen) Aufteilung
+- Zusammenführen übertragen (4.9, 29.12.2026): Führt der Nutzer Seiten zusammen, gilt das sofort für ähnliche Seiten
+  dahinter im selben Stapel (gemeinsame Wortteile je Seite, nie länger als das Vorbild). Abgelegtes, bearbeitete Dokumente
+  und eigene Trennungen bleiben. Für neue Stapel lernt Bob weiterhin die Seitenzahl beim Ablegen
 - Beispiele für die KI (4.9, 16.12.2026): Beim Ablegen speichert Bob den Anfang der ersten Seite (450 Zeichen)
   mit Absender, Kategorie und Betreff (die neuesten 500, nur in der lokalen Datenbank). Die KI bekommt die
   3 ähnlichsten (Wort-Überschneidung) mit. Gemessen am Beispiel-Stapel (`tools.bench_fewshot`), je 12 Dokumente:

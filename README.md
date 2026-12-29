@@ -46,6 +46,9 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 - **Trennhinweise:** Bob merkt sich, wie viele Seiten die Dokumente eines Absenders haben
   („Bezügemitteilung meist 2 Seiten“). Ab 3 gleichen Ablagen hilft das bei unsicheren Trennstellen
   (in neuen und noch offenen Stapeln); die Stelle bleibt zur Kontrolle markiert
+- **Zusammenführen gilt weiter:** Führst du Seiten zusammen, z. B. Vorder- und Rückseite eines Kontoauszugs, macht
+  Bob das bei ähnlichen Seiten dahinter im Stapel genauso (mit „Rückgängig“ in der Meldung). Abgelegtes und was du
+  selbst bearbeitet oder getrennt hast, bleibt. Die Stellen bleiben zur Kontrolle markiert
 - **Beispiele für die KI:** Die KI bekommt die drei ähnlichsten schon abgelegten Dokumente als Vorbild
   mit und übernimmt so deine Schreibweisen und Betreff-Muster (am Beispiel-Stapel: Absender 12 statt 9
   von 12 richtig, Art des Betreffs 12 statt 7). Gespeichert wird nur der Anfang der ersten Seite, lokal

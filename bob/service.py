@@ -15,7 +15,7 @@ import pymupdf
 from bob import archive, archive_index, config, db, examples, learnlog, llm, rules
 from bob.analysis import ai
 from bob.analysis import fields as fieldrules
-from bob.analysis import marks, ocr, recognize, split
+from bob.analysis import marks, ocr, recognize, similar, split
 from bob.analysis.pages import PageInfo, analyze_document
 
 log = logging.getLogger("bob")
@@ -109,6 +109,11 @@ def analyze(batch_id: int) -> None:
         filed = {k: d for k, d in (b["docs"] or {}).items() if d.get("filed")}
         if filed:
             _keep_filed(layout, b["layout"], filed)
+            # was du beim abgelegten Dokument zusammengeführt hast, gilt auch für ähnliche offene Seiten
+            taken = {i for d in filed.values() for i in d["pages"]}
+            for d in filed.values():
+                if any(layout[i].get("joined") for i in d["pages"]):
+                    similar.follow_example(layout, pages, d["pages"], taken)
         _length_hints(pages, layout)
         if ki_active():
             for entry in layout:
@@ -379,6 +384,7 @@ def set_layout(batch_id: int, new_layout: list[dict]) -> dict:
 
 
 def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
+    """Aufteilung des Nutzers übernehmen. Führt er Seiten zusammen, folgen ähnliche Seiten dahinter (auto_joined)."""
     b = _ready_batch(batch_id)
     old_layout = b["layout"]
     if len(new_layout) != len(old_layout):
@@ -390,6 +396,7 @@ def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
         entry["rotate"] = int(new.get("rotate", old["rotate"])) % 360
         entry["split_before"] = bool(new.get("split_before", old["split_before"]))
         if entry["split_before"] != old["split_before"] or entry["blank"] != old["blank"]:
+            entry["joined"] = old["split_before"] and not entry["split_before"] and entry["blank"] == old["blank"]
             entry["user"] = True          # vom Nutzer entschieden: KI fasst die Stelle nicht mehr an
             if entry.get("ki") == "wartet":
                 entry["ki"] = None
@@ -403,9 +410,15 @@ def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
             layout[i]["rotate"] != old_layout[i]["rotate"] for i in d["pages"]
         )):
             raise ConflictError("Bereits abgelegte Dokumente können nicht mehr verändert werden")
+    joined = [i for i, e in enumerate(layout) if e.get("joined") and old_layout[i]["split_before"]]
+    fixed = {i for d in b["docs"].values() if d.get("filed") or d.get("edited") for i in d["pages"]}
+    auto: list[int] = []
+    for i in joined:
+        example = next((g for g in split.groups(layout) if i in g), [])
+        auto += similar.follow_example(layout, pages, example, fixed, start=i)
     docs = build_docs(pages, layout, b["docs"], b["scan_date"])
     db.update(batch_id, layout=layout, docs=docs, ki_pending=_ki_count(layout, docs))
-    return db.get(batch_id)
+    return {**db.get(batch_id), "auto_joined": auto}
 
 
 def set_fields(batch_id: int, key: str, values: dict) -> dict:
@@ -952,6 +965,7 @@ def batch_view(b: dict) -> dict:
         "page_count": b["page_count"], "scan_date": b["scan_date"], "created_at": b["created_at"],
         "source_path": b["source_path"], "pages": pages, "layout": b.get("layout") or [],
         "docs": docs, "duplicates": duplicates, "ki_pending": b.get("ki_pending", 0),
+        "auto_joined": b.get("auto_joined", []),
     }
 
 

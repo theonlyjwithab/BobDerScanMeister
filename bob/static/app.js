@@ -670,7 +670,18 @@ async function changeLayout(mutate) {
   const layout = b.layout.map((l) => ({ blank: l.blank, rotate: l.rotate, split_before: l.split_before }));
   mutate(layout);
   const res = await guarded(() => api("PUT", `/api/batches/${b.id}/layout`, { layout }));
-  if (res) { state.batch = res; renderBatch(); }
+  if (!res) return;
+  state.batch = res;
+  renderBatch();
+  const auto = res.auto_joined;
+  if (auto.length) {
+    toast(auto.length === 1 ? "Eine ähnliche Stelle dahinter ebenfalls zusammengeführt"
+      : `${auto.length} ähnliche Stellen dahinter ebenfalls zusammengeführt`, "ok", {
+      label: "Rückgängig",
+      run: () => state.view === "batch" && state.batch.id === b.id
+        && changeLayout((l) => auto.forEach((i) => { if (!l[i].blank) l[i].split_before = true; })),
+    });
+  }
 }
 
 app.addEventListener("click", async (e) => {
