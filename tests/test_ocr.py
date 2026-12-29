@@ -5,7 +5,7 @@ import pymupdf
 import pytest
 
 from bob import db, service
-from bob.analysis import ocr
+from bob.analysis import ocr, pages
 from tests.conftest import ROOT, follow_page, letter_first_page, make_letter_pdf
 
 TESSDATA = ROOT / "vendor" / "tesseract" / "tessdata"
@@ -71,3 +71,39 @@ def test_scan_without_text_becomes_searchable(tmp_path, folders, turned):
     b = db.get(batch_id)
     assert b["status"] == db.ABGELEGT
     assert not (service.work_dir() / f"{batch_id}.pdf").exists()  # Arbeitskopie aufgeräumt
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_overlay_keeps_lines_whole(rotation):
+    """Wörter mit ungleicher Höhe und Breite, wie Tesseract sie misst, bleiben eine Zeile an ihrer Stelle."""
+    words = [
+        (320, 158, 361, 166, "erstellt", 0), (366, 159.5, 376, 166, "am", 0), (381, 158, 432, 165, "05.08.2022", 0),
+        (444, 158, 469, 166, "Seite", 0), (475, 158, 479, 166, "1", 0), (485, 160, 500, 166, "von", 0), (506, 158, 510, 166, "1", 0),
+        (60, 300, 100, 308, "Betrag", 1), (106, 300, 135, 308, "56,77", 1), (139, 300, 145, 308, "€", 1),
+        (400, 300, 440, 308, "Spalte", 1),
+    ]
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=595, height=842)
+        page.set_rotation(rotation)
+        ocr._overlay(page, words)
+        texts = ["".join(s["text"] for s in l["spans"]).strip()
+                 for b in page.get_text("dict")["blocks"] for l in b["lines"]]
+        assert texts == ["erstellt am 05.08.2022 Seite 1 von 1", "Betrag 56,77 €", "Spalte"]
+        hit = page.search_for("05.08.2022")[0] * page.rotation_matrix  # angezeigte Stelle
+        assert abs(hit.x0 - 381) < 3 and abs(hit.x1 - 432) < 3 and abs(hit.y1 - 165) < 5
+
+
+def test_scanned_amount_and_page_number_survive(tmp_path):
+    lines = [(60, 100, "Zu zahlender Betrag 56,77 €"), (320, 200, "erstellt am 05.08.2022 21:17 Seite 1 von 2")]
+    with pymupdf.open() as src:
+        page = src.new_page(width=595, height=842)
+        page.insert_font(fontname="F1", fontbuffer=pymupdf.Font("helv").buffer)
+        for x, y, text in lines:
+            page.insert_text((x, y), text, fontsize=10, fontname="F1")
+        src.save(tmp_path / "text.pdf")
+    scan = image_only(tmp_path / "text.pdf", tmp_path / "scan.pdf", {})
+    with pymupdf.open(scan) as doc:
+        info = pages.analyze_page(doc[0], 0, 0.0001, 0.05)
+    assert info.ocr_done
+    assert [l[5] for l in info.lines] == [text for *_, text in lines]
+    assert info.pagenum == (1, 2)

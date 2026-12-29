@@ -233,6 +233,9 @@ Entschieden am 14.12.2026:
   Arbeitskopie mit unsichtbarer Textebene an (das Original im Eingang bleibt unverändert); die Ablage
   übernimmt diese Textebene. Gedrehte Seiten: Erkennung in allen vier Richtungen, bis der Text
   plausibel ist (Anteil echter Wörter ≥ 0,6; auf dem Kopf liegt er bei etwa 0,3)
+- OCR (29.12.2026): Erkannte Zeilen kommen am Stück in die Textebene, mit eingebetteter Schrift (ca. 35 KB je PDF),
+  damit auch „€“ erhalten bleibt. An nachgebauten Scans gemessen und verworfen: 400 statt 300 dpi beim Lesen
+  (40 % langsamer, kaum besser), `best` statt `fast` (nicht besser), Kontrast anheben (deutlich schlechter).
 
 ## 9. Meilensteine
 
