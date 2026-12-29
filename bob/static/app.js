@@ -248,7 +248,7 @@ function renderBatch() {
         <span class="badge st-${b.status}">${STATUS_LABEL[b.status]}</span>
         <span class="rh-ki"></span></div>
       <div class="rh-actions">
-        ${b.status === "bereit" || b.status === "fehler" ? `<button data-act="reanalyze" title="Analyse wiederholen (Korrekturen gehen verloren)">Neu analysieren</button>` : ""}
+        ${b.status === "bereit" || b.status === "fehler" ? `<button data-act="reanalyze" title="Offene Dokumente neu analysieren (Korrekturen daran gehen verloren). Abgelegte bleiben unverändert.">Neu analysieren</button>` : ""}
         ${["bereit", "fehler", "neu"].includes(b.status) ? `<button data-act="discard" class="danger">Stapel verwerfen</button>` : ""}
         ${b.status === "verworfen" ? `<button data-act="restore" class="primary" title="Scan-Datei zurück in den Eingang holen und weiter prüfen">${icon("undo")}Zurückholen</button>` : ""}
         ${b.status === "bereit" ? `<button data-act="file-all" class="primary">Alle ablegen</button>` : ""}
@@ -724,7 +724,10 @@ app.addEventListener("click", async (e) => {
     if (state.view === "batch") { state.batch = res; renderBatch(); } else renderQueue();
   }
   if (act === "reanalyze") {
-    if (!confirm("Stapel neu analysieren? Deine Korrekturen in diesem Stapel gehen verloren.")) return;
+    const question = b.docs.some((d) => d.filed)
+      ? "Offene Dokumente neu analysieren? Deine Korrekturen daran gehen verloren. Bereits abgelegte Dokumente bleiben unverändert."
+      : "Stapel neu analysieren? Deine Korrekturen in diesem Stapel gehen verloren.";
+    if (!confirm(question)) return;
     const ok = await guarded(() => api("POST", `/api/batches/${b.id}/reanalyze`));
     if (ok) { state.batch.status = "neu"; renderBatch(); }
   }

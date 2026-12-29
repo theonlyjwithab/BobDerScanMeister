@@ -85,6 +85,7 @@ def _image_to_pdf(batch_id: int, source: Path) -> Path:
 
 
 def analyze(batch_id: int) -> None:
+    """Stapel analysieren. Schon abgelegte Dokumente bleiben unverändert, nur die Seiten dazwischen werden neu bewertet."""
     b = db.get(batch_id)
     if not b:
         return
@@ -101,13 +102,19 @@ def analyze(batch_id: int) -> None:
         if ocr_copy:
             os.replace(ocr_copy.with_suffix(".tmp"), ocr_copy)
             db.update(batch_id, work_path=str(ocr_copy))
+        for p, old in zip(pages, b["pages"] or []):
+            # Text aus der eigenen Arbeitskopie: gilt weiter als eigene Texterkennung (siehe _ensure_ocr)
+            p.ocr_done = p.ocr_done or bool(old.get("ocr_done") and p.text)
         layout = split.propose(pages)
+        filed = {k: d for k, d in (b["docs"] or {}).items() if d.get("filed")}
+        if filed:
+            _keep_filed(layout, b["layout"], filed)
         _length_hints(pages, layout)
         if ki_active():
             for entry in layout:
-                if entry["unsure"] and entry["score"] is not None:
+                if entry["unsure"] and entry["score"] is not None and not entry.get("user"):
                     entry["ki"] = "wartet"
-        docs = build_docs(pages, layout, {}, b["scan_date"])
+        docs = build_docs(pages, layout, filed, b["scan_date"])
         db.update(batch_id, status=db.BEREIT, page_count=len(pages), pages=[p.to_dict() for p in pages],
                   layout=layout, docs=docs, ki_pending=_ki_count(layout, docs))
         shutil.rmtree(cache_dir(batch_id), ignore_errors=True)
@@ -115,6 +122,29 @@ def analyze(batch_id: int) -> None:
     except Exception as e:  # noqa: BLE001 – Fehler wird im Stapel angezeigt
         log.exception("Analyse von Stapel %s fehlgeschlagen", batch_id)
         db.update(batch_id, status=db.FEHLER, error=f"Analyse fehlgeschlagen: {e}")
+
+
+def _keep_filed(layout: list[dict], old: list[dict], filed: dict[str, dict]) -> None:
+    """Abgelegte Dokumente in die neue Aufteilung übernehmen: gleiche Seiten, gleiche Drehung, feste Grenzen."""
+    if len(layout) != len(old):
+        raise ValueError("Die Scan-Datei hat jetzt eine andere Seitenzahl als beim Ablegen")
+    for d in filed.values():
+        first, last = d["pages"][0], d["pages"][-1]
+        end = last + 1
+        while end < len(old) and old[end]["blank"] and old[end].get("user"):
+            end += 1  # von dir entfernte Seiten dahinter bleiben entfernt
+        for i in range(first, end):
+            # "user": weder KI noch Seitenzahl-Hinweise dürfen die Stelle noch ändern
+            layout[i] = {**old[i], "user": True, "ki": None if old[i].get("ki") == "wartet" else old[i].get("ki")}
+        layout[first]["split_before"] = True
+    taken = {i for d in filed.values() for i in d["pages"]}
+    prev = None
+    for i, e in enumerate(layout):
+        if e["blank"]:
+            continue
+        if prev in taken and i not in taken:
+            e.update(split_before=True, score=None, unsure=False, reasons=["Das Dokument davor ist schon abgelegt"])
+        prev = i
 
 
 def _drop_work_copy(b: dict, values: dict[str, Any]) -> None:
@@ -773,12 +803,14 @@ def _restore(batch_id: int) -> dict:
 
 
 def reanalyze(batch_id: int) -> None:
-    b = db.get(batch_id)
-    if not b:
-        raise ConflictError("Stapel nicht gefunden")
-    if any(d.get("filed") for d in (b["docs"] or {}).values()):
-        raise ConflictError("Aus diesem Stapel wurden schon Dokumente abgelegt")
-    db.update(batch_id, status=db.NEU, ki_pending=0)
+    """Offene Dokumente des Stapels neu analysieren lassen; abgelegte bleiben (siehe analyze)."""
+    with _mutex:
+        b = db.get(batch_id)
+        if not b:
+            raise ConflictError("Stapel nicht gefunden")
+        if b["status"] not in (db.BEREIT, db.FEHLER):
+            raise ConflictError(f"Stapel ist im Status '{b['status']}'")
+        db.update(batch_id, status=db.NEU, ki_pending=0)
 
 
 # --------------------------------------------------------------------------- Lokale KI
