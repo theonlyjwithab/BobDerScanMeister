@@ -18,6 +18,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   (fertige Stapel findest du über „Erledigte anzeigen“). Das PDF verschwindet aus dem Archiv, das Dokument ist mit
   deinen Angaben wieder offen. Auch was Bob daraus gelernt hat, wird zurückgenommen, außer du hast die Regel
   inzwischen von Hand geändert. Ein nach dem Ablegen verändertes PDF kommt nach `Eingang\Verworfen\YYYY-MM\`
+- **Neu analysieren** geht auch, wenn aus dem Stapel schon etwas abgelegt ist: Abgelegte Dokumente bleiben, wie sie
+  sind, die offenen werden neu getrennt und bekommen neue Vorschläge (eigene Korrekturen daran gehen verloren)
 - Original wandert nach `Eingang\Verarbeitet\YYYY-MM\`, sobald alle Dokumente abgelegt sind
 
 **Vorschläge (Meilenstein 2)**
@@ -44,6 +46,9 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 - **Trennhinweise:** Bob merkt sich, wie viele Seiten die Dokumente eines Absenders haben
   („Bezügemitteilung meist 2 Seiten“). Ab 3 gleichen Ablagen hilft das bei unsicheren Trennstellen
   (in neuen und noch offenen Stapeln); die Stelle bleibt zur Kontrolle markiert
+- **Zusammenführen gilt weiter:** Führst du Seiten zusammen, z. B. Vorder- und Rückseite eines Kontoauszugs, macht
+  Bob das bei ähnlichen Seiten dahinter im Stapel genauso (mit „Rückgängig“ in der Meldung). Abgelegtes und was du
+  selbst bearbeitet oder getrennt hast, bleibt. Die Stellen bleiben zur Kontrolle markiert
 - **Beispiele für die KI:** Die KI bekommt die drei ähnlichsten schon abgelegten Dokumente als Vorbild
   mit und übernimmt so deine Schreibweisen und Betreff-Muster (am Beispiel-Stapel: Absender 12 statt 9
   von 12 richtig, Art des Betreffs 12 statt 7). Gespeichert wird nur der Anfang der ersten Seite, lokal

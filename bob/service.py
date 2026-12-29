@@ -15,7 +15,7 @@ import pymupdf
 from bob import archive, archive_index, config, db, examples, learnlog, llm, rules
 from bob.analysis import ai
 from bob.analysis import fields as fieldrules
-from bob.analysis import marks, ocr, recognize, split
+from bob.analysis import marks, ocr, recognize, similar, split
 from bob.analysis.pages import PageInfo, analyze_document
 
 log = logging.getLogger("bob")
@@ -85,6 +85,7 @@ def _image_to_pdf(batch_id: int, source: Path) -> Path:
 
 
 def analyze(batch_id: int) -> None:
+    """Stapel analysieren. Schon abgelegte Dokumente bleiben unverändert, nur die Seiten dazwischen werden neu bewertet."""
     b = db.get(batch_id)
     if not b:
         return
@@ -101,13 +102,24 @@ def analyze(batch_id: int) -> None:
         if ocr_copy:
             os.replace(ocr_copy.with_suffix(".tmp"), ocr_copy)
             db.update(batch_id, work_path=str(ocr_copy))
+        for p, old in zip(pages, b["pages"] or []):
+            # Text aus der eigenen Arbeitskopie: gilt weiter als eigene Texterkennung (siehe _ensure_ocr)
+            p.ocr_done = p.ocr_done or bool(old.get("ocr_done") and p.text)
         layout = split.propose(pages)
+        filed = {k: d for k, d in (b["docs"] or {}).items() if d.get("filed")}
+        if filed:
+            _keep_filed(layout, b["layout"], filed)
+            # was du beim abgelegten Dokument zusammengeführt hast, gilt auch für ähnliche offene Seiten
+            taken = {i for d in filed.values() for i in d["pages"]}
+            for d in filed.values():
+                if any(layout[i].get("joined") for i in d["pages"]):
+                    similar.follow_example(layout, pages, d["pages"], taken)
         _length_hints(pages, layout)
         if ki_active():
             for entry in layout:
-                if entry["unsure"] and entry["score"] is not None:
+                if entry["unsure"] and entry["score"] is not None and not entry.get("user"):
                     entry["ki"] = "wartet"
-        docs = build_docs(pages, layout, {}, b["scan_date"])
+        docs = build_docs(pages, layout, filed, b["scan_date"])
         db.update(batch_id, status=db.BEREIT, page_count=len(pages), pages=[p.to_dict() for p in pages],
                   layout=layout, docs=docs, ki_pending=_ki_count(layout, docs))
         shutil.rmtree(cache_dir(batch_id), ignore_errors=True)
@@ -115,6 +127,29 @@ def analyze(batch_id: int) -> None:
     except Exception as e:  # noqa: BLE001 – Fehler wird im Stapel angezeigt
         log.exception("Analyse von Stapel %s fehlgeschlagen", batch_id)
         db.update(batch_id, status=db.FEHLER, error=f"Analyse fehlgeschlagen: {e}")
+
+
+def _keep_filed(layout: list[dict], old: list[dict], filed: dict[str, dict]) -> None:
+    """Abgelegte Dokumente in die neue Aufteilung übernehmen: gleiche Seiten, gleiche Drehung, feste Grenzen."""
+    if len(layout) != len(old):
+        raise ValueError("Die Scan-Datei hat jetzt eine andere Seitenzahl als beim Ablegen")
+    for d in filed.values():
+        first, last = d["pages"][0], d["pages"][-1]
+        end = last + 1
+        while end < len(old) and old[end]["blank"] and old[end].get("user"):
+            end += 1  # von dir entfernte Seiten dahinter bleiben entfernt
+        for i in range(first, end):
+            # "user": weder KI noch Seitenzahl-Hinweise dürfen die Stelle noch ändern
+            layout[i] = {**old[i], "user": True, "ki": None if old[i].get("ki") == "wartet" else old[i].get("ki")}
+        layout[first]["split_before"] = True
+    taken = {i for d in filed.values() for i in d["pages"]}
+    prev = None
+    for i, e in enumerate(layout):
+        if e["blank"]:
+            continue
+        if prev in taken and i not in taken:
+            e.update(split_before=True, score=None, unsure=False, reasons=["Das Dokument davor ist schon abgelegt"])
+        prev = i
 
 
 def _drop_work_copy(b: dict, values: dict[str, Any]) -> None:
@@ -349,6 +384,7 @@ def set_layout(batch_id: int, new_layout: list[dict]) -> dict:
 
 
 def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
+    """Aufteilung des Nutzers übernehmen. Führt er Seiten zusammen, folgen ähnliche Seiten dahinter (auto_joined)."""
     b = _ready_batch(batch_id)
     old_layout = b["layout"]
     if len(new_layout) != len(old_layout):
@@ -360,6 +396,7 @@ def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
         entry["rotate"] = int(new.get("rotate", old["rotate"])) % 360
         entry["split_before"] = bool(new.get("split_before", old["split_before"]))
         if entry["split_before"] != old["split_before"] or entry["blank"] != old["blank"]:
+            entry["joined"] = old["split_before"] and not entry["split_before"] and entry["blank"] == old["blank"]
             entry["user"] = True          # vom Nutzer entschieden: KI fasst die Stelle nicht mehr an
             if entry.get("ki") == "wartet":
                 entry["ki"] = None
@@ -373,9 +410,15 @@ def _set_layout(batch_id: int, new_layout: list[dict]) -> dict:
             layout[i]["rotate"] != old_layout[i]["rotate"] for i in d["pages"]
         )):
             raise ConflictError("Bereits abgelegte Dokumente können nicht mehr verändert werden")
+    joined = [i for i, e in enumerate(layout) if e.get("joined") and old_layout[i]["split_before"]]
+    fixed = {i for d in b["docs"].values() if d.get("filed") or d.get("edited") for i in d["pages"]}
+    auto: list[int] = []
+    for i in joined:
+        example = next((g for g in split.groups(layout) if i in g), [])
+        auto += similar.follow_example(layout, pages, example, fixed, start=i)
     docs = build_docs(pages, layout, b["docs"], b["scan_date"])
     db.update(batch_id, layout=layout, docs=docs, ki_pending=_ki_count(layout, docs))
-    return db.get(batch_id)
+    return {**db.get(batch_id), "auto_joined": auto}
 
 
 def set_fields(batch_id: int, key: str, values: dict) -> dict:
@@ -773,12 +816,14 @@ def _restore(batch_id: int) -> dict:
 
 
 def reanalyze(batch_id: int) -> None:
-    b = db.get(batch_id)
-    if not b:
-        raise ConflictError("Stapel nicht gefunden")
-    if any(d.get("filed") for d in (b["docs"] or {}).values()):
-        raise ConflictError("Aus diesem Stapel wurden schon Dokumente abgelegt")
-    db.update(batch_id, status=db.NEU, ki_pending=0)
+    """Offene Dokumente des Stapels neu analysieren lassen; abgelegte bleiben (siehe analyze)."""
+    with _mutex:
+        b = db.get(batch_id)
+        if not b:
+            raise ConflictError("Stapel nicht gefunden")
+        if b["status"] not in (db.BEREIT, db.FEHLER):
+            raise ConflictError(f"Stapel ist im Status '{b['status']}'")
+        db.update(batch_id, status=db.NEU, ki_pending=0)
 
 
 # --------------------------------------------------------------------------- Lokale KI
@@ -920,6 +965,7 @@ def batch_view(b: dict) -> dict:
         "page_count": b["page_count"], "scan_date": b["scan_date"], "created_at": b["created_at"],
         "source_path": b["source_path"], "pages": pages, "layout": b.get("layout") or [],
         "docs": docs, "duplicates": duplicates, "ki_pending": b.get("ki_pending", 0),
+        "auto_joined": b.get("auto_joined", []),
     }
 
 
