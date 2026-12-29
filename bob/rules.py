@@ -198,6 +198,42 @@ class Rules:
                 rule.identifiers.append(ident)
 
 
+def learn_filed(learned: Rules, inp: dict) -> tuple[SenderRule | None, dict]:
+    """Aus einer Ablage lernen. inp: final, auto, identifiers, renamed, pages (Anzahl), date_mark.
+
+    Liefert die Regel des Absenders und die Änderung an den Regeln (für revert).
+    """
+    before, blocked = _snapshot(learned), list(learned.blocked_identifiers)
+    auto = inp["auto"]
+    rule = learned.learn(inp["final"], auto, set(inp["identifiers"]), renamed=inp["renamed"])
+    if rule:
+        learned.learn_pages(rule.name, auto.get("doc_type"), inp["pages"])
+        if inp.get("date_mark"):
+            rule.dates[auto.get("doc_type") or ANY_TYPE] = dict(inp["date_mark"])
+    after = _snapshot(learned)
+    return rule, {"before": [r for r in before if r not in after], "after": [r for r in after if r not in before],
+                  "blocked": [i for i in learned.blocked_identifiers if i not in blocked]}
+
+
+def revert(learned: Rules, change: dict) -> bool:
+    """Änderung aus learn_filed zurücknehmen. False, wenn die Regeln nicht mehr so sind wie direkt danach."""
+    now = _snapshot(learned)
+    if any(r not in now for r in change["after"]) or any(r in now for r in change["before"]):
+        return False
+    gone = [i for i, r in enumerate(now) if r in change["after"]]
+    keep = [r for i, r in enumerate(learned.senders) if i not in gone]
+    at = gone[0] if gone else len(keep)
+    keep[at:at] = [_sender_rule(r) for r in change["before"]]
+    learned.senders = keep
+    learned.blocked_identifiers = [i for i in learned.blocked_identifiers if i not in change["blocked"]]
+    return True
+
+
+def _snapshot(learned: Rules) -> list[dict]:
+    """Regeln als eigenständige, vergleichbare Kopie (gleich vor und nach dem Speichern)."""
+    return [asdict(_sender_rule(asdict(r))) for r in learned.senders]
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", " ", (s or "").lower()).strip()
 
@@ -275,20 +311,24 @@ def parse(text: str) -> Rules:
     for s in raw.get("senders") or []:
         if not isinstance(s, dict) or not str(s.get("name", "")).strip():
             continue
-        subjects = {}
-        for k, v in (s.get("subjects") or {}).items():
-            if isinstance(v, str):
-                v = {"template": v, "count": 1}
-            if isinstance(v, dict) and v.get("template"):
-                subjects[str(k)] = {"template": str(v["template"]), "count": int(v.get("count", 1))}
-        senders.append(SenderRule(
-            name=str(s["name"]).strip(), category=str(s.get("category") or ""),
-            aliases=[str(a) for a in s.get("aliases") or []],
-            identifiers=[str(i) for i in s.get("identifiers") or []],
-            subjects=subjects, pages=clean_pages(s.get("pages")),
-            dates=clean_dates(s.get("dates")), count=int(s.get("count") or 0),
-        ))
+        senders.append(_sender_rule(s))
     return Rules(senders=senders, blocked_identifiers=[str(b) for b in raw.get("blocked_identifiers") or []])
+
+
+def _sender_rule(s: dict) -> SenderRule:
+    subjects = {}
+    for k, v in (s.get("subjects") or {}).items():
+        if isinstance(v, str):
+            v = {"template": v, "count": 1}
+        if isinstance(v, dict) and v.get("template"):
+            subjects[str(k)] = {"template": str(v["template"]), "count": int(v.get("count", 1))}
+    return SenderRule(
+        name=str(s["name"]).strip(), category=str(s.get("category") or ""),
+        aliases=[str(a) for a in s.get("aliases") or []],
+        identifiers=[str(i) for i in s.get("identifiers") or []],
+        subjects=subjects, pages=clean_pages(s.get("pages")),
+        dates=clean_dates(s.get("dates")), count=int(s.get("count") or 0),
+    )
 
 
 def clean_pages(raw) -> dict[str, list[int]]:

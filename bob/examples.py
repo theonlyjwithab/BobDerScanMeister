@@ -41,18 +41,26 @@ def excerpt(text: str, limit: int = EXCERPT_CHARS) -> str:
     return t[:limit]
 
 
-def add(first_page_text: str, sender: str, category: str, subject: str) -> None:
+def add(first_page_text: str, sender: str, category: str, subject: str) -> int | None:
+    """Beispiel speichern; liefert seine Nummer (zum Zurücknehmen)."""
     ex = excerpt(first_page_text)
     if not ex or not sender:
-        return
+        return None
     words = similarity.features(first_page_text)["words"]
     with db._lock:
         c = _conn()
-        c.execute("INSERT INTO examples (excerpt, words, sender, category, subject, created) VALUES (?, ?, ?, ?, ?, ?)",
+        cur = c.execute("INSERT INTO examples (excerpt, words, sender, category, subject, created) VALUES (?, ?, ?, ?, ?, ?)",
                   (ex, json.dumps(words, ensure_ascii=False), sender, category, subject,
                    datetime.now().isoformat(timespec="seconds")))
         c.execute("DELETE FROM examples WHERE id NOT IN (SELECT id FROM examples ORDER BY id DESC LIMIT ?)", (KEEP,))
         c.commit()
+        return int(cur.lastrowid)
+
+
+def remove(example_id: int) -> None:
+    with db._lock:
+        _conn().execute("DELETE FROM examples WHERE id = ?", (example_id,))
+        db.conn().commit()
 
 
 def similar(text: str, limit: int = 3) -> list[dict]:

@@ -21,12 +21,20 @@ async function api(method, url, body) {
   return data;
 }
 
-function toast(msg, kind = "info") {
+/** action: {label, run} zeigt einen Knopf in der Meldung und lässt sie länger stehen. */
+function toast(msg, kind = "info", action = null) {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
   el.textContent = msg;
+  if (action) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = action.label;
+    btn.onclick = () => { el.remove(); action.run(); };
+    el.append(btn);
+  }
   document.getElementById("toasts").append(el);
-  setTimeout(() => el.remove(), kind === "error" ? 8000 : 3500);
+  setTimeout(() => el.remove(), kind === "error" || action ? 8000 : 3500);
 }
 
 async function guarded(fn) {
@@ -419,6 +427,7 @@ function fieldsForm(d, filed, readonly = filed) {
     </label>
     <div class="form-foot span2">
       <div class="target ${d.target ? "" : "missing"}">${d.target ? esc(d.target) : `Noch offen: ${esc(Object.values(err).join(", "))}`}</div>
+      ${filed ? `<button type="button" data-act="unfile" data-key="${d.key}" title="Aus dem Archiv zurückholen und wieder bearbeiten">${icon("undo")}Rückgängig</button>` : ""}
       ${readonly ? "" : `<button type="submit" class="primary" title="Ablegen (Enter)">Ablegen</button>`}
     </div>
   </form>`;
@@ -603,7 +612,7 @@ app.addEventListener("submit", async (e) => {
     state.batch = await api("POST", `/api/batches/${state.batch.id}/docs/${key}/file`);
     const n = state.batch.docs.filter((d) => d.key !== key && !d.filed && old[d.key] &&
       ["date", ...LEARN_FIELDS].some((f) => d[f] !== old[d.key][f])).length;
-    toast(n ? `Abgelegt. ${n} weitere${n === 1 ? "s Dokument" : " Dokumente"} angepasst.` : "Abgelegt", "ok");
+    toast(n ? `Abgelegt. ${n} weitere${n === 1 ? "s Dokument" : " Dokumente"} angepasst.` : "Abgelegt", "ok", undoAction(state.batch.id, [key]));
     renderBatch();
     focusNextOpen(key);
     refreshStatus();
@@ -624,6 +633,33 @@ function focusNextOpen(afterKey) {
   next.closest("section").scrollIntoView({ behavior: "smooth", block: "start" });
   const empty = ["subject", "category", "sender"].map((n) => next.elements[n]).find((el) => !el.value);
   (empty || next.elements.subject).focus({ preventScroll: true });
+}
+
+// ---- Ablegen rückgängig machen
+
+const undoAction = (batchId, keys) => ({ label: "Rückgängig", run: () => unfile(batchId, keys) });
+
+async function unfile(batchId, keys) {
+  if (state.view === "batch") await flushAll();
+  const notes = new Set();
+  let done = 0;
+  await guarded(async () => {
+    for (const key of [...keys].reverse()) {  // zuletzt Abgelegtes zuerst
+      const res = await api("POST", `/api/batches/${batchId}/docs/${key}/unfile`);
+      done += 1;
+      res.notes.forEach((n) => notes.add(n));
+      if (state.batch && state.batch.id === batchId) state.batch = res.batch;
+    }
+  });
+  if (!done) return;
+  toast(done === 1 ? "Ablegen rückgängig gemacht" : `Ablegen von ${done} Dokumenten rückgängig gemacht`, "ok");
+  notes.forEach((n) => toast(n, "error"));
+  refreshStatus();
+  if (!state.batch || state.batch.id !== batchId) { location.hash = `#/stapel/${batchId}`; return; }
+  state.senders = await api("GET", "/api/senders").catch(() => state.senders);
+  renderBatch();
+  const form = app.querySelector(`form.fields[data-key="${keys[0]}"]`);
+  if (form && !form.elements.date.disabled) focusForm(form);
 }
 
 // ---- Layout ändern (Trennen, Zusammenführen, Drehen, Leerseiten)
@@ -658,14 +694,18 @@ app.addEventListener("click", async (e) => {
       l[page].blank = becomesBlank;
     });
   }
+  if (act === "unfile") return unfile(b.id, [btn.dataset.key]);
   if (act === "file-all") {
     await flushAll();
     const res = await guarded(() => api("POST", `/api/batches/${b.id}/file-all`));
     if (!res) return;
+    const before = new Set(b.docs.filter((d) => d.filed).map((d) => d.key));
+    const now = res.batch.docs.filter((d) => d.filed && !before.has(d.key)).map((d) => d.key);
+    const undo = now.length ? undoAction(b.id, now) : null;
     state.batch = res.batch;
     const failed = Object.keys(res.errors).length;
-    if (failed) toast(`${failed} Dokument(e) nicht abgelegt: ${[...new Set(Object.values(res.errors))].join("; ")}`, "error");
-    else toast("Alle Dokumente abgelegt", "ok");
+    if (failed) toast(`${failed} Dokument(e) nicht abgelegt: ${[...new Set(Object.values(res.errors))].join("; ")}`, "error", undo);
+    else toast("Alle Dokumente abgelegt", "ok", undo);
     renderBatch();
     refreshStatus();
   }

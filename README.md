@@ -14,6 +14,10 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 - Prüf-Vorschau im Browser: trennen ✂, zusammenführen, drehen ⟳, Leerseiten entfernen/zurückholen,
   Großansicht, Felder bearbeiten, Zielpfad live
 - Ablage überschreibt nie (`(2)`, `(3)` …). Die Textebene des Scanners bleibt erhalten (durchsuchbar)
+- **Ablegen rückgängig machen:** „Rückgängig“ in der Meldung nach dem Ablegen oder am abgelegten Dokument
+  (fertige Stapel findest du über „Erledigte anzeigen“). Das PDF verschwindet aus dem Archiv, das Dokument ist mit
+  deinen Angaben wieder offen. Auch was Bob daraus gelernt hat, wird zurückgenommen, außer du hast die Regel
+  inzwischen von Hand geändert. Ein nach dem Ablegen verändertes PDF kommt nach `Eingang\Verworfen\YYYY-MM\`
 - Original wandert nach `Eingang\Verarbeitet\YYYY-MM\`, sobald alle Dokumente abgelegt sind
 
 **Vorschläge (Meilenstein 2)**

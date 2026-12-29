@@ -12,10 +12,10 @@ from typing import Any
 
 import pymupdf
 
-from bob import archive, archive_index, config, db, examples, llm, rules
+from bob import archive, archive_index, config, db, examples, learnlog, llm, rules
 from bob.analysis import ai
 from bob.analysis import fields as fieldrules
-from bob.analysis import marks, recognize, split
+from bob.analysis import marks, ocr, recognize, split
 from bob.analysis.pages import PageInfo, analyze_document
 
 log = logging.getLogger("bob")
@@ -187,14 +187,15 @@ def _length_hints(pages: list[PageInfo], layout: list[dict]) -> list[int]:
 
 
 def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
-              renamed: tuple[str, str] | None = None) -> int:
+              renamed: tuple[str, str] | None = None, effects: list[dict] | None = None) -> int:
     """Nach dem Lernen: offene Dokumente mit den neuen Regeln neu vorschlagen.
 
     Geändert wird nur, was der Nutzer nicht selbst bearbeitet hat und was die Regeln jetzt sicher wissen.
     hints: auch gelernte Seitenzahlen auf unsichere Trennstellen anwenden (nur in Stapeln, aus denen
     noch nichts abgelegt ist). renamed: (alter, neuer) Absender einer Korrektur; Dokumente, die noch den
     alten Namen zeigen, bekommen den neuen auch dann, wenn die Regeln unsicher sind (z. B. Vorschlag der
-    KI), bleiben aber zur Kontrolle markiert. Liefert die Anzahl geänderter Stapel.
+    KI), bleiben aber zur Kontrolle markiert. effects: hier wird eingetragen, welche Vorschläge sich
+    geändert haben (für _undo_effects). Liefert die Anzahl geänderter Stapel.
     """
     s = config.load()
     known = archive.known_senders(s.archive_dir)
@@ -216,6 +217,7 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
                 if d.get("filed") or (exclude and exclude == (b["id"], key)):
                     continue
                 doc_pages = [pages[i] for i in d["pages"]]
+                old = _suggestion(d)
 
                 def refresh() -> tuple[bool, str]:
                     try:
@@ -248,12 +250,56 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
                     doc_changed = True
                 if doc_changed and d.get("ki") == "wartet" and not d.get("unsure"):
                     d["ki"] = None  # nichts mehr offen: KI nicht mehr nötig
+                if doc_changed and effects is not None:
+                    effects.append({"batch": b["id"], "key": key, "old": old, "new": _suggestion(d)})
                 dirty = dirty or doc_changed
             if dirty:
                 changed += 1
                 extra = {"layout": b["layout"]} if layout_changed else {}
                 db.update(b["id"], docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]), **extra)
     return changed
+
+
+def _suggestion(d: dict) -> dict[str, Any]:
+    """Vorschläge eines Dokuments mit Herkunft und Unsicherheit, um sie später wiederherstellen zu können."""
+    return {"values": {f: d.get(f, "") for f in ("date", *FIELDS)},
+            "hints": {f: d.get("hints", {}).get(f) for f in ("date", *FIELDS)},
+            "unsure": [f for f in FIELDS if f in d.get("unsure", [])],
+            "date_source": d.get("date_source"), "old_sender": d.get("old_sender"), "ki": d.get("ki")}
+
+
+def _undo_effects(effects: list[dict]) -> None:
+    """Vorschläge zurücknehmen, die offene Dokumente durch eine Ablage bekommen haben.
+
+    Was der Nutzer oder eine spätere Ablage inzwischen geändert hat, bleibt.
+    """
+    for e in effects:
+        b = db.get(e["batch"])
+        d = (b["docs"] or {}).get(e["key"]) if b and b["status"] == db.BEREIT else None
+        if d is None or d.get("filed"):
+            continue
+        old, new = e["old"], e["new"]
+        for f in ("date", *FIELDS):
+            if (f in d.get("edited", []) or d.get(f, "") != new["values"][f]
+                    or (old["values"][f], old["hints"][f]) == (new["values"][f], new["hints"][f])):
+                continue
+            d[f] = old["values"][f]
+            hints = d.setdefault("hints", {})
+            hints.pop(f, None)
+            if old["hints"][f] is not None:
+                hints[f] = old["hints"][f]
+            if f == "date":
+                d["date_source"] = old["date_source"]
+                continue
+            unsure = [x for x in d.get("unsure", []) if x != f]
+            d["unsure"] = unsure + [f] if f in old["unsure"] else unsure
+            if f == "sender":
+                d.pop("old_sender", None)
+                if old["old_sender"] is not None:
+                    d["old_sender"] = old["old_sender"]
+        if old["ki"] == "wartet" and d.get("ki") is None and d.get("unsure") and ki_active():
+            d["ki"] = "wartet"
+        db.update(b["id"], docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]))
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -424,16 +470,17 @@ def _file_doc(batch_id: int, key: str) -> dict:
     rotations = {i: b["layout"][i]["rotate"] for i in doc["pages"]}
     target = archive.file_document(b["work_path"], doc["pages"], rotations, doc, s.archive_dir)
     doc["filed"] = str(target)
+    doc["filed_stat"] = archive.fingerprint(target)
     doc["filed_at"] = datetime.now().isoformat(timespec="seconds")
     doc["ki"] = None
     db.update(batch_id, docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]))
     log.info("Abgelegt: %s", target)
-    _learn_from(b, doc, target)
+    _learn_from(b, key, doc, target)
     _finish_if_done(batch_id)
     return db.get(batch_id)
 
 
-def _learn_from(b: dict, doc: dict, target: Path) -> None:
+def _learn_from(b: dict, key: str, doc: dict, target: Path) -> None:
     """Aus dem abgelegten Dokument lernen; Fehler hier dürfen die Ablage nie verhindern."""
     try:
         pages = [PageInfo.from_dict(b["pages"][i]) for i in doc["pages"]]
@@ -445,18 +492,19 @@ def _learn_from(b: dict, doc: dict, target: Path) -> None:
         corrected = set(FIELDS) & set(doc.get("edited", []))
         renamed = "sender" in corrected and (
             recognize._norm(auto.get("raw_sender") or "") in recognize.printed_senders(pages[0]))
-        rule = learned.learn(doc, auto, ids, renamed=renamed)
-        after = None
-        if rule:
-            learned.learn_pages(rule.name, auto.get("doc_type"), len(doc["pages"]))
-            if doc.get("date_mark"):
-                rule.dates[auto.get("doc_type") or rules.ANY_TYPE] = doc["date_mark"]
-            after = rule.typical_pages(auto.get("doc_type"))
+        source = {"final": {f: doc.get(f, "") for f in FIELDS}, "auto": auto, "identifiers": sorted(ids),
+                  "renamed": renamed, "pages": len(doc["pages"]), "date_mark": doc.get("date_mark")}
+        rule, change = rules.learn_filed(learned, source)
+        after = rule.typical_pages(auto.get("doc_type")) if rule else None
         rules.save(learned)
+        entry = {"input": source, "change": change, "effects": [], "example": None}
+        learnlog.add(b["id"], key, entry)
         archive_index.add(target, "\n".join(p.text for p in pages))
-        examples.add(pages[0].text, doc.get("sender", ""), doc.get("category", ""), doc.get("subject", ""))
+        entry["example"] = examples.add(pages[0].text, doc.get("sender", ""), doc.get("category", ""), doc.get("subject", ""))
         swap = (doc["old_sender"], doc["sender"]) if "sender" in corrected and doc.get("old_sender") else None
-        resuggest(hints=after is not None and after != before, renamed=swap)
+        resuggest(hints=after is not None and after != before, renamed=swap,
+                  effects=entry["effects"])
+        learnlog.add(b["id"], key, entry)
         if corrected:
             _ki_again(b["id"])
     except Exception:  # noqa: BLE001
@@ -511,6 +559,145 @@ def _finish_if_done(batch_id: int) -> None:
     db.update(batch_id, **values)
 
 
+def unfile(batch_id: int, key: str) -> tuple[dict, list[str]]:
+    with _mutex:
+        return _unfile(batch_id, key)
+
+
+def _unfile(batch_id: int, key: str) -> tuple[dict, list[str]]:
+    """Ablegen rückgängig machen: PDF aus dem Archiv nehmen, Gelerntes zurücknehmen, Dokument wieder öffnen.
+
+    Die Felder bleiben, wie sie beim Ablegen waren. Liefert den Stapel und Hinweise für den Nutzer.
+    """
+    b = db.get(batch_id)
+    doc = (b["docs"] or {}).get(key) if b else None
+    if doc is None:
+        raise ConflictError("Dokument nicht gefunden")
+    if not doc.get("filed") or b["status"] not in (db.BEREIT, db.ABGELEGT):
+        raise ConflictError("Dokument ist nicht abgelegt")
+    source = Path(b["source_path"])
+    if not source.exists():
+        raise ConflictError(f"Die Scan-Datei ist nicht mehr vorhanden: {source}")
+
+    # Alles, was scheitern oder dauern kann, zuerst: bis hier ist noch nichts verändert
+    if not _has_work_copy(b) and source.suffix.lower() in IMAGE_EXT:
+        b["work_path"] = str(_image_to_pdf(batch_id, source))
+    b["work_path"] = str(_ensure_ocr(b, Path(b["work_path"]), doc["pages"]))
+
+    target, notes = Path(doc["filed"]), []
+    parked, changed = _take_from_archive(target, doc.get("filed_stat"))
+    values: dict[str, Any] = {}
+    try:
+        if b["status"] == db.ABGELEGT:
+            values = _source_back(b)
+        values.setdefault("work_path", b["work_path"])
+        doc["filed"] = None
+        doc.pop("filed_at", None)
+        doc.pop("filed_stat", None)
+        db.update(batch_id, status=db.BEREIT, docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]), **values)
+    except Exception:
+        # nichts halb zurücknehmen: Dokument bleibt abgelegt
+        if parked and not target.exists():
+            shutil.move(str(parked), str(target))
+        if "source_path" in values and not source.exists():
+            shutil.move(values["source_path"], str(source))
+        raise
+
+    if parked is None:
+        notes.append("Das PDF lag nicht mehr im Archiv. Falls du es verschoben hast, lösche es dort selbst.")
+    elif changed:
+        notes.append(f"Das PDF könnte seit dem Ablegen verändert worden sein und liegt deshalb jetzt unter {parked}.")
+    else:
+        try:
+            parked.unlink()
+        except OSError:
+            log.warning("Konnte %s nicht löschen", parked)
+    try:
+        target.parent.rmdir()  # nur wenn leer: sonst gilt ein vertippter Absender weiter als bekannt
+    except OSError:
+        pass
+    log.info("Ablegen rückgängig gemacht: %s", target)
+    if not _unlearn(batch_id, key, target):
+        notes.append("Was Bob daraus gelernt hat, ließ sich nicht zurücknehmen. "
+                     "Prüfe bei Bedarf Einstellungen → Regeln.")
+    return db.get(batch_id), notes
+
+
+def _take_from_archive(target: Path, stat: list[int] | None) -> tuple[Path | None, bool]:
+    """Abgelegtes PDF beiseitelegen. Liefert (neuer Ort oder None, vielleicht verändert?).
+
+    Ein unverändertes PDF entsteht aus dem Scan jederzeit neu und wird am Ende gelöscht. Ist es verändert oder
+    stammt es aus einer Version ohne Vergleichswert, kommt es nach Verworfen, damit nichts verloren geht.
+    """
+    if not target.exists():
+        if len(target.parents) > 2 and not target.parents[2].is_dir():
+            raise ConflictError(f"Archivordner ist nicht erreichbar: {target.parents[2]}")
+        return None, False
+    try:
+        if stat and archive.fingerprint(target) == list(stat):
+            parked = target.with_name(f".{os.getpid()}-{datetime.now():%H%M%S%f}.bobtmp")
+            os.rename(target, parked)
+            return parked, False
+        inbox = config.load().inbox_dir
+        if not inbox or not Path(inbox).is_dir():
+            raise ConflictError("Eingangsordner ist nicht eingerichtet oder nicht erreichbar")
+        return archive.set_aside(target, inbox), True
+    except PermissionError as e:
+        raise ConflictError(f"{target.name} ist gerade geöffnet oder gesperrt. "
+                            "Schließe die Datei und versuche es noch einmal.") from e
+
+
+def _ensure_ocr(b: dict, work: Path, indexes: list[int]) -> Path:
+    """Nach Abschluss eines Stapels ist die Arbeitskopie mit eigener Texterkennung weg: für diese Seiten nachholen."""
+    todo = [i for i in indexes if b["pages"][i].get("ocr_done")]
+    if not todo:
+        return work
+    out = work_dir() / f"{b['id']}.pdf"
+    tmp = out.with_suffix(".tmp")
+    with pymupdf.open(work) as doc:
+        todo = [i for i in todo if not doc[i].get_text("text").strip()]
+        if not todo:
+            return work
+        for i in todo:
+            ocr.apply(doc[i])
+        doc.save(tmp, garbage=3, deflate=True)
+    os.replace(tmp, out)
+    return out
+
+
+def _unlearn(batch_id: int, key: str, target: Path) -> bool:
+    """Gelerntes aus einer Ablage zurücknehmen; Fehler hier dürfen das Rückgängigmachen nicht verhindern."""
+    try:
+        archive_index.remove(target)
+        _forget_duplicate(str(target))
+        found = learnlog.get(batch_id, key)
+        if not found:
+            return False  # mit einer älteren Version abgelegt
+        entry_id, entry = found
+        if entry["example"]:
+            examples.remove(entry["example"])
+        ok = learnlog.take_back(entry_id, entry)
+        if ok:
+            _undo_effects(entry["effects"])
+            resuggest(exclude=(batch_id, key))
+        return ok
+    except Exception:  # noqa: BLE001
+        log.exception("Gelerntes aus %s ließ sich nicht zurücknehmen", target)
+        return False
+
+
+def _forget_duplicate(path: str) -> None:
+    """Offene Dokumente nicht mehr vor einer Dublette warnen, die es im Archiv nicht mehr gibt."""
+    for b in db.list_batches(status=db.BEREIT):
+        dirty = False
+        for d in b["docs"].values():
+            left = [x for x in d.get("duplicates") or [] if x["path"] != path]
+            if len(left) != len(d.get("duplicates") or []):
+                d["duplicates"], dirty = left, True
+        if dirty:
+            db.update(b["id"], docs=b["docs"])
+
+
 def discard(batch_id: int) -> dict:
     with _mutex:
         return _discard(batch_id)
@@ -541,6 +728,27 @@ def restore(batch_id: int) -> dict:
         return _restore(batch_id)
 
 
+def _has_work_copy(b: dict) -> bool:
+    work = Path(b["work_path"])
+    return work.parent == work_dir() and work.exists()
+
+
+def _source_back(b: dict) -> dict[str, Any]:
+    """Weggeräumtes Original zurück in den Eingang holen. Liefert die geänderten Pfade des Stapels."""
+    source = Path(b["source_path"])
+    s = config.load()
+    values: dict[str, Any] = {}
+    if s.inbox_dir and Path(s.inbox_dir).is_dir() and source.parent.resolve() != Path(s.inbox_dir).resolve():
+        moved = archive.move_back(source, s.inbox_dir)
+        values["source_path"] = str(moved)
+        if b["work_path"] == b["source_path"]:
+            values["work_path"] = str(moved)
+        source = moved
+    if not _has_work_copy(b) and source.suffix.lower() in IMAGE_EXT:
+        values["work_path"] = str(_image_to_pdf(b["id"], source))
+    return values
+
+
 def _restore(batch_id: int) -> dict:
     """Verworfenen Stapel zurückholen: Original zurück in den Eingang, Prüfung geht weiter, wo sie war."""
     b = db.get(batch_id)
@@ -551,18 +759,8 @@ def _restore(batch_id: int) -> dict:
     source = Path(b["source_path"])
     if not source.exists():
         raise ConflictError(f"Die Scan-Datei ist nicht mehr vorhanden: {source}")
-    s = config.load()
-    values: dict[str, Any] = {}
-    if s.inbox_dir and Path(s.inbox_dir).is_dir() and source.parent.resolve() != Path(s.inbox_dir).resolve():
-        moved = archive.move_back(source, s.inbox_dir)
-        values["source_path"] = str(moved)
-        if b["work_path"] == b["source_path"]:
-            values["work_path"] = str(moved)
-        source = moved
-    work = Path(values.get("work_path", b["work_path"]))
-    own_copy = work.parent == work_dir() and work.exists()
-    if not own_copy and source.suffix.lower() in IMAGE_EXT:
-        values["work_path"] = str(_image_to_pdf(batch_id, source))
+    own_copy = _has_work_copy(b)
+    values = _source_back(b)
     # Früher verworfene Stapel haben ihre OCR-Arbeitskopie verloren: dann neu analysieren
     ocr_lost = not own_copy and any(p.get("ocr_done") for p in b["pages"] or [])
     if not b["layout"] or not b["docs"] or ocr_lost:

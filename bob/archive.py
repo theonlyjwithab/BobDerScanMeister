@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from datetime import date, datetime
 from pathlib import Path
 
@@ -136,6 +137,23 @@ def move_original(source: str | Path, inbox_dir: str | Path, subdir: str = PROCE
 def move_back(source: str | Path, inbox_dir: str | Path) -> Path:
     """Verworfenes Original zurück in den Eingangsordner (ohne zu überschreiben)."""
     return _move_unique(Path(source), Path(inbox_dir))
+
+
+def fingerprint(path: Path) -> list[int]:
+    """Größe und Änderungszeit: daran erkennt Bob, ob ein abgelegtes PDF seitdem verändert wurde."""
+    st = path.stat()
+    return [st.st_size, st.st_mtime_ns]
+
+
+def set_aside(filed: Path, inbox_dir: str | Path) -> Path:
+    """Abgelegtes PDF nach <Eingang>/Verworfen/YYYY-MM/ räumen; Archiv und Eingang dürfen auf zwei Laufwerken liegen."""
+    dest_dir = Path(inbox_dir) / DISCARDED_DIR / f"{datetime.now():%Y-%m}"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for n in range(1, 1000):
+        dest = dest_dir / (filed.name if n == 1 else f"{filed.stem} ({n}){filed.suffix}")
+        if not dest.exists():
+            return Path(shutil.move(str(filed), str(dest)))
+    raise FilingError(f"Kein freier Dateiname in {dest_dir}")
 
 
 def _move_unique(source: Path, dest_dir: Path) -> Path:

@@ -44,6 +44,12 @@ def add(path: Path, text: str | None = None) -> None:
         db.conn().commit()
 
 
+def remove(path: str | Path) -> None:
+    with db._lock:
+        _conn().execute("DELETE FROM archive_files WHERE path = ?", (str(path),))
+        db.conn().commit()
+
+
 def refresh(archive_dir: str, should_stop=lambda: False) -> int:
     """Index mit dem Archivordner abgleichen. Liefert die Anzahl neu gelesener Dateien."""
     root = Path(archive_dir) if archive_dir else None
