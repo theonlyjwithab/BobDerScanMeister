@@ -278,6 +278,14 @@ def file_doc(batch_id: int, key: str):
     return service.batch_view(_conflict(service.file_doc, batch_id, key))
 
 
+@app.post("/api/batches/{batch_id}/docs/{key}/unfile")
+def unfile_doc(batch_id: int, key: str):
+    _batch_or_404(batch_id)
+    b, notes = _conflict(service.unfile, batch_id, key)
+    worker.wake()
+    return {"batch": service.batch_view(b), "notes": notes}
+
+
 @app.post("/api/batches/{batch_id}/file-all")
 def file_all(batch_id: int):
     _batch_or_404(batch_id)

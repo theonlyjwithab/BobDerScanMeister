@@ -129,6 +129,11 @@ Sie läuft im Browser unter `http://127.0.0.1:<port>` und ist **nur auf diesem P
 - Die Datei wird erst unter einem temporären Namen geschrieben und dann umbenannt, damit bei Abstürzen keine halben Dateien entstehen.
 - **Originale:** Wenn ein Stapel vollständig abgelegt ist, wird die Scan-Datei nach `<Eingang>/Verarbeitet/YYYY-MM/` verschoben. Optional werden Originale nach X Tagen automatisch gelöscht (Standard: **aus**).
 
+- **Rückgängig:** Jede Ablage lässt sich zurücknehmen, solange die Scan-Datei noch da ist. Das PDF wird aus dem
+  Archiv genommen (seit dem Ablegen verändert: nach `Verworfen/` verschoben statt gelöscht), das Dokument ist mit
+  seinen Feldern wieder offen, das Original kommt zurück in den Eingang. Gelerntes wird mit zurückgenommen; was
+  spätere Ablagen bestätigt haben, bleibt.
+
 ### 4.9 Lernen aus Korrekturen
 
 Beim Ablegen speichert das Programm, was der Nutzer bestätigt oder korrigiert hat, und bildet daraus Regeln:
