@@ -15,7 +15,7 @@ import pymupdf
 from bob import archive, archive_index, config, db, examples, llm, rules
 from bob.analysis import ai
 from bob.analysis import fields as fieldrules
-from bob.analysis import recognize, split
+from bob.analysis import marks, recognize, split
 from bob.analysis.pages import PageInfo, analyze_document
 
 log = logging.getLogger("bob")
@@ -32,6 +32,10 @@ FIELDS = ("sender", "category", "subject")
 
 class ConflictError(Exception):
     pass
+
+
+class MarkError(Exception):
+    """An der markierten Stelle ist kein eindeutiges Datum zu lesen."""
 
 
 def ki_active() -> bool:
@@ -136,8 +140,13 @@ def auto_fields(pages: list[PageInfo], scan_date: str) -> dict[str, Any]:
     else:
         values = {"date": found.iso,
                   "date_source": "dokument" if found.precision == "tag" else found.precision}
-    r = recognize.recognize(pages, s.categories, archive.known_senders(s.archive_dir), rules.load(),
-                            doc_year=d.year if d else None)
+    known, learned = archive.known_senders(s.archive_dir), rules.load()
+    r = recognize.recognize(pages, s.categories, known, learned, doc_year=d.year if d else None)
+    by_rule = _date_by_rule(pages, learned.date_rule(r.sender, r.doc_type))
+    if by_rule:
+        values.update(date=by_rule["date"], date_source=by_rule["date_source"])
+        r = recognize.recognize(pages, s.categories, known, learned, doc_year=int(by_rule["date"][:4]))
+        r.hints["date"] = by_rule["hint"]
     unsure = [f for f in FIELDS if f in r.unsure or not getattr(r, f)]
     values.update(sender=r.sender, category=r.category, subject=r.subject, doc_type=r.doc_type,
                   hints=r.hints, unsure=unsure, edited=[],
@@ -145,6 +154,14 @@ def auto_fields(pages: list[PageInfo], scan_date: str) -> dict[str, Any]:
                   auto={"raw_sender": r.raw_sender, "subject": r.subject, "doc_type": r.doc_type, "ctx": r.ctx},
                   duplicates=archive_index.find_duplicates("\n".join(p.text for p in pages)))
     return values
+
+
+def _date_by_rule(pages: list[PageInfo], rule: dict | None) -> dict[str, str] | None:
+    """Datum dort, wo der Nutzer es bei diesem Absender und Dokumenttyp markiert hat."""
+    found = marks.find(pages, rule)
+    if not found:
+        return None
+    return {"date": found.iso, "date_source": "regel" if rule["label"] else "stelle", "hint": marks.describe(rule)}
 
 
 def _length_hints(pages: list[PageInfo], layout: list[dict]) -> list[int]:
@@ -198,22 +215,36 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
             for key, d in b["docs"].items():
                 if d.get("filed") or (exclude and exclude == (b["id"], key)):
                     continue
-                try:
-                    year = archive.parse_date(d["date"]).year if d.get("date") else None
-                except ValueError:
-                    year = None
-                r = recognize.recognize([pages[i] for i in d["pages"]], s.categories, known, learned, doc_year=year)
-                doc_changed = False
-                for f in FIELDS:
-                    new = getattr(r, f)
-                    if f in d.get("edited", []) or not new or f in r.unsure or new == d.get(f):
-                        continue
-                    d[f] = new
-                    d.setdefault("hints", {})[f] = r.hints.get(f, "gelernt")
-                    if f in d.get("unsure", []):
-                        d["unsure"].remove(f)
-                    doc_changed = True
-                if renamed and (not r.sender or "sender" in r.unsure) and _follow_rename(d, *renamed, learned):
+                doc_pages = [pages[i] for i in d["pages"]]
+
+                def refresh() -> tuple[bool, str]:
+                    try:
+                        year = archive.parse_date(d["date"]).year if d.get("date") else None
+                    except ValueError:
+                        year = None
+                    r = recognize.recognize(doc_pages, s.categories, known, learned, doc_year=year)
+                    changed_here = False
+                    for f in FIELDS:
+                        new = getattr(r, f)
+                        if f in d.get("edited", []) or not new or f in r.unsure or new == d.get(f):
+                            continue
+                        d[f] = new
+                        d.setdefault("hints", {})[f] = r.hints.get(f, "gelernt")
+                        if f in d.get("unsure", []):
+                            d["unsure"].remove(f)
+                        changed_here = True
+                    if renamed and (not r.sender or "sender" in r.unsure) and _follow_rename(d, *renamed, learned):
+                        changed_here = True
+                    return changed_here, r.doc_type
+
+                doc_changed, doc_type = refresh()
+                by_rule = None
+                if "date" not in d.get("edited", []):
+                    by_rule = _date_by_rule(doc_pages, learned.date_rule(d.get("sender", ""), doc_type))
+                if by_rule and (by_rule["date"], by_rule["date_source"]) != (d.get("date"), d.get("date_source")):
+                    d["date"], d["date_source"] = by_rule["date"], by_rule["date_source"]
+                    d.setdefault("hints", {})["date"] = by_rule["hint"]
+                    refresh()  # der Betreff kann das Jahr enthalten
                     doc_changed = True
                 if doc_changed and d.get("ki") == "wartet" and not d.get("unsure"):
                     d["ki"] = None  # nichts mehr offen: KI nicht mehr nötig
@@ -325,8 +356,56 @@ def set_fields(batch_id: int, key: str, values: dict) -> dict:
                 doc.setdefault("hints", {})[k] = "von dir"
                 if k == "date":
                     doc["date_source"] = "nutzer"
+                    doc.pop("date_mark", None)  # von Hand geändert: die Markierung gilt nicht mehr
         db.update(batch_id, docs=b["docs"])
         return db.get(batch_id)
+
+
+def mark_date(batch_id: int, key: str, index: int, box: tuple[float, float, float, float]) -> dict:
+    """Datum aus dem im Scan markierten Rahmen übernehmen; die Regel dazu wird beim Ablegen gelernt.
+
+    box: x0, y0, x1, y1 als Anteil des Seitenbilds, wie es render_page liefert.
+    """
+    with _mutex:
+        b = _ready_batch(batch_id)
+        doc = b["docs"].get(key)
+        if doc is None or index not in doc["pages"]:
+            raise ConflictError("Die Seite gehört nicht zu diesem Dokument")
+        if doc.get("filed"):
+            raise ConflictError("Dokument ist bereits abgelegt")
+        with pymupdf.open(b["work_path"]) as pdf:
+            page = pdf[index]
+            page_rotation = page.rotation  # fehlt in Analysen älterer Versionen
+            w, h = page.rect.width, page.rect.height
+            rect = pymupdf.Rect(box[0] * w, box[1] * h, box[2] * w, box[3] * h) * page.derotation_matrix
+            rect.normalize()
+            words = [x[4] for x in page.get_text("words") if _mostly_inside(pymupdf.Rect(x[:4]), rect)]
+        found = marks.read_box(" ".join(words))
+        if not found:
+            raise MarkError("Im Rahmen ist kein Datum zu lesen. Zieh ihn etwas größer oder trag das Datum von Hand ein."
+                            if words else "Im Rahmen wurde kein Text erkannt. Trag das Datum bitte von Hand ein.")
+        if len(found) > 1:
+            raise MarkError("Im Rahmen stehen mehrere Datumsangaben. Zieh ihn nur um das richtige Datum.")
+        info = PageInfo.from_dict(b["pages"][index])
+        info.pdf_rotation = page_rotation
+        value, rule = marks.make_rule(info, doc["pages"].index(index), found[0][0], tuple(rect))
+        _set_marked(doc, value, rule)
+        db.update(batch_id, docs=b["docs"])
+        return db.get(batch_id)
+
+
+def _mostly_inside(word: pymupdf.Rect, rect: pymupdf.Rect) -> bool:
+    """Wort zählt, wenn mindestens ein Drittel davon im Rahmen liegt (knapp gezogene Rahmen)."""
+    part = pymupdf.Rect(word) & rect
+    return not part.is_empty and part.get_area() >= word.get_area() / 3
+
+
+def _set_marked(doc: dict, value: str, rule: dict | None) -> None:
+    doc["date"], doc["date_source"] = value, "markiert"
+    doc["date_mark"] = rule
+    if "date" not in doc.setdefault("edited", []):
+        doc["edited"].append("date")
+    doc.setdefault("hints", {})["date"] = marks.describe(rule) if rule else ""
 
 
 def file_doc(batch_id: int, key: str) -> dict:
@@ -370,6 +449,8 @@ def _learn_from(b: dict, doc: dict, target: Path) -> None:
         after = None
         if rule:
             learned.learn_pages(rule.name, auto.get("doc_type"), len(doc["pages"]))
+            if doc.get("date_mark"):
+                rule.dates[auto.get("doc_type") or rules.ANY_TYPE] = doc["date_mark"]
             after = rule.typical_pages(auto.get("doc_type"))
         rules.save(learned)
         archive_index.add(target, "\n".join(p.text for p in pages))

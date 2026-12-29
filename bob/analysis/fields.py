@@ -13,7 +13,7 @@ MONTHS = {
     "aug": 8, "september": 9, "sep": 9, "sept": 9, "oktober": 10, "okt": 10, "november": 11,
     "nov": 11, "dezember": 12, "dez": 12,
 }
-RE_NUMERIC = re.compile(r"(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})(?![\d])")
+RE_NUMERIC = re.compile(r"(?<![\d.])(\d{1,2})\s?\.\s?(\d{1,2})\s?\.\s?(\d{4}|\d{2})(?![\d])")
 RE_TEXTUAL = re.compile(
     r"(?<!\d)(\d{1,2})\.\s*(" + "|".join(sorted(MONTHS, key=len, reverse=True)) + r")\.?\s+(\d{4})",
     re.I,
@@ -27,7 +27,7 @@ RE_YEAR = re.compile(r"(?<![\w./,\-])((?:19|20)\d{2})\s*$")
 YEAR_LINE_WORDS = 5
 # Davor stehend heißt die Zahl etwas anderes: laufende Nummer oder Ausgabe des Vordrucks ...
 RE_NOT_A_MONTH = re.compile(
-    r"(\bNr\.?|nummer|\bNo\.?|Zeichen|Stand|Version|Ausgabe|Auflage|Formular|Vordruck|Seite|§)\s*:?\s*$", re.I)
+    r"(\bNr\.?|nummer|auszug|\bNo\.?|Zeichen|Stand|Version|Ausgabe|Auflage|Formular|Vordruck|Seite|§)\s*:?\s*$", re.I)
 # ... oder Adresse, Telefon, Betrag, Gründungsjahr
 RE_NOT_A_YEAR = re.compile(
     r"(\d|\+|Postfach|str\.|straße|strasse|weg|platz|allee|\bTel\w*\.?|\bFax|\bPLZ|\bHR[AB]|\bEUR|€|©|Copyright|gegründet|Gesetz)"
@@ -52,7 +52,11 @@ class DateCandidate:
     @property
     def iso(self) -> str:
         """So genau wie gelesen: 2026-03-14, 2026-03 oder 2026."""
-        return self.value.isoformat()[:{"tag": 10, "monat": 7, "jahr": 4}[self.precision]]
+        return iso(self.value, self.precision)
+
+
+def iso(value: date, precision: str) -> str:
+    return value.isoformat()[:{"tag": 10, "monat": 7, "jahr": 4}[precision]]
 
 
 def _year(y: str) -> int:
@@ -62,29 +66,34 @@ def _year(y: str) -> int:
     return v
 
 
+def find_dates(text: str, left: str = "", any_number: bool = False) -> list[tuple[re.Match, date, str]]:
+    """Alle Datumsangaben einer Zeile mit ihrer Genauigkeit.
+
+    left: Text links daneben auf gleicher Höhe. any_number: auch Angaben wie "Nr. 02/2023" liefern.
+    """
+    found: list[tuple[re.Match, date, str]] = []
+    for m in RE_NUMERIC.finditer(text):
+        try:
+            found.append((m, date(_year(m.group(3)), int(m.group(2)), int(m.group(1))), "tag"))
+        except ValueError:
+            pass
+    for m in RE_TEXTUAL.finditer(text):
+        try:
+            found.append((m, date(int(m.group(3)), MONTHS[m.group(2).lower().rstrip(".")], int(m.group(1))), "tag"))
+        except (ValueError, KeyError):
+            pass
+    return found + _partial_dates(text, [m.span() for m, *_ in found], left, any_number)
+
+
 def date_candidates(page: PageInfo, today: date | None = None) -> list[DateCandidate]:
     today = today or date.today()
     w, h = page.width, page.height
     out: list[DateCandidate] = []
     lines = page.lines
     for idx, (x0, y0, x1, y1, _size, text) in enumerate(lines):
-        found: list[tuple[re.Match, date]] = []
-        partial: dict[re.Match, str] = {}
-        for m in RE_NUMERIC.finditer(text):
-            try:
-                found.append((m, date(_year(m.group(3)), int(m.group(2)), int(m.group(1)))))
-            except ValueError:
-                pass
-        for m in RE_TEXTUAL.finditer(text):
-            try:
-                found.append((m, date(int(m.group(3)), MONTHS[m.group(2).lower().rstrip(".")], int(m.group(1)))))
-            except (ValueError, KeyError):
-                pass
-        for m, d, precision in _partial_dates(text, [m.span() for m, _ in found]):
-            if y0 < h * 0.88:  # Fußzeile: meist Stand des Vordrucks
-                partial[m] = precision
-                found.append((m, d))
-        for m, d in found:
+        for m, d, precision in find_dates(text, _text_left(lines, idx)):
+            if precision != "tag" and y0 >= h * 0.88:
+                continue  # Fußzeile: meist Stand des Vordrucks
             if d > today or d.year < 1950:
                 continue
             before = text[: m.start()]
@@ -105,14 +114,25 @@ def date_candidates(page: PageInfo, today: date | None = None) -> list[DateCandi
                 score += 1
             if before.strip() == "" and after.strip() == "":
                 score += 0.5  # Datum steht allein
-            out.append(DateCandidate(d, score, page.index, text, partial.get(m, "tag")))
+            out.append(DateCandidate(d, score, page.index, text, precision))
     return out
 
 
-def _partial_dates(text: str, full: list[tuple[int, int]]) -> list[tuple[re.Match, date, str]]:
+def _text_left(lines, idx: int) -> str:
+    """Nächster Text links auf gleicher Höhe ("Nr." mit Abstand vor "1/2022")."""
+    x0, y0 = lines[idx][0], lines[idx][1]
+    left = [l for l in lines if l is not lines[idx] and abs(l[1] - y0) < 4 and l[2] <= x0 + 2]
+    return max(left, key=lambda l: l[2])[5] if left else ""
+
+
+def _partial_dates(text: str, full: list[tuple[int, int]], left: str = "",
+                   any_number: bool = False) -> list[tuple[re.Match, date, str]]:
     """Monat mit Jahr oder nur Jahr, soweit nicht Teil eines vollen Datums (full: dessen Positionen)."""
     out: list[tuple[re.Match, date, str]] = []
     taken = list(full)
+
+    def before(m: re.Match) -> str:
+        return text[: m.start()] if text[: m.start()].strip() else left
 
     def free(m: re.Match) -> bool:
         return not any(m.start() < end and start < m.end() for start, end in taken)
@@ -122,13 +142,12 @@ def _partial_dates(text: str, full: list[tuple[int, int]]) -> list[tuple[re.Matc
             if not free(m):
                 continue
             taken.append(m.span())
-            if not RE_NOT_A_MONTH.search(text[: m.start()]):
+            if any_number or not RE_NOT_A_MONTH.search(before(m)):
                 month = MONTHS.get(m.group(1).lower()) or int(m.group(1))
                 out.append((m, date(int(m.group(2)), month, 1), "monat"))
     m = RE_YEAR.search(text)
-    if m and free(m) and len(text.split()) <= YEAR_LINE_WORDS:
-        before = text[: m.start()]
-        if not RE_NOT_A_MONTH.search(before) and not RE_NOT_A_YEAR.search(before):
+    if m and free(m) and (any_number or len(text.split()) <= YEAR_LINE_WORDS):
+        if any_number or not (RE_NOT_A_MONTH.search(before(m)) or RE_NOT_A_YEAR.search(before(m))):
             out.append((m, date(int(m.group(1)), 1, 1), "jahr"))
     return out
 

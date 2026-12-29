@@ -136,6 +136,9 @@ Beim Ablegen speichert das Programm, was der Nutzer bestätigt oder korrigiert h
 - **Absender-Erkennung:** typische Merkmale aus dem Text (Name, IBAN, Kundennummer, Domain …) → Absender
 - **Absender → Kategorie**
 - **Absender + Stichwörter → Betreff-Vorlage**, z. B. Stadtwerke + „Jahresabrechnung“ → „Stromabrechnung {Jahr}“
+- **Absender + Dokumenttyp → wo das Datum steht**, wenn der Nutzer es im Scan markiert hat: die Beschriftung
+  davor oder darüber („erstellt am“), die Stelle auf der Seite nur zum Auswählen bei mehreren Treffern.
+  Ohne Beschriftung zählt die Stelle allein, das Datum bleibt dann zur Kontrolle markiert
 - **Trennhinweise pro Absender**: typische Seitenzahl je Absender und Dokumenttyp
 - Bestätigte Beispiele dienen der KI zusätzlich als Vorlage (Few-Shot): die 3 ähnlichsten abgelegten Dokumente.
 
