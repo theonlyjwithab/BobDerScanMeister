@@ -26,7 +26,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
 
 **Vorschläge (Meilenstein 2)**
 - **Datum:** „Ort, den …“, „Datum:“, Infoblock oben rechts; Geburtsdaten und Zeiträume werden ignoriert.
-  Steht nur „02/2023“, „03.2026“ oder „2026“ da, bleibt es dabei, auch im Dateinamen (`2302 …`, `26 …`)
+  Steht nur „02/2023“, „03.2026“ oder „2026“ da, bleibt es dabei, auch im Dateinamen (`2302 …`, `26 …`).
+  Findet Bob kein Datum oder ist es nicht eindeutig, ist das Feld farbig markiert wie die anderen unsicheren Felder
 - **Datum im Scan markieren:** Nimmt Bob das falsche Datum, ziehst du mit „Im Scan markieren“ einen Rahmen
   um das richtige. Beim Ablegen merkt er sich je Absender und Dokumenttyp den Text davor oder darüber
   („erstellt am“) und findet das Datum im nächsten Brief dort wieder, auch wenn der Scan verrutscht ist

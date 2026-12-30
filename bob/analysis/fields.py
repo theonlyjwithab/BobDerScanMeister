@@ -38,6 +38,8 @@ RE_BAD_CONTEXT = re.compile(r"(geb\.|geboren|Geburt|gültig\s+bis|fällig|Fälli
 
 
 MIN_SCORE = 1.0      # darunter gilt ein Datum nicht als Dokumentdatum
+SURE_SCORE = 1.5     # darunter steht ein volles Datum nur irgendwo im Text: bitte prüfen
+RIVAL_MARGIN = 1.0   # so knapp dahinter macht ein anderes Datum die Wahl unsicher
 MONTH_PENALTY = 2.0  # so viel deutlicher muss "02/2023" dastehen, um ein volles Datum zu schlagen
 
 
@@ -48,6 +50,7 @@ class DateCandidate:
     page: int
     text: str
     precision: str = "tag"  # "monat" oder "jahr": mehr steht nicht da, value ist dann der erste Tag davon
+    unsure: bool = False    # von best_date gesetzt: schwacher Fund oder ein anderes Datum liegt fast gleichauf
 
     @property
     def iso(self) -> str:
@@ -176,21 +179,36 @@ def best_date(pages: list[PageInfo], today: date | None = None) -> DateCandidate
     """Bestes Dokumentdatum. Erste Seite zählt stärker, ein volles Datum mehr als Monat und Jahr,
     eine bloße Jahreszahl zählt nur, wenn sonst nichts dasteht."""
     best: dict[str, DateCandidate] = {}
+    seen: list[DateCandidate] = []
     for n, p in enumerate(pages):
         for c in date_candidates(p, today):
             if n > 0:
                 c.score -= 2
+            seen.append(c)
             if c.precision not in best or c.score > best[c.precision].score:
                 best[c.precision] = c
     full, month, year = (best.get(k) for k in ("tag", "monat", "jahr"))
     month_score = month.score if month else 0.0
     if full is not None and full.score >= max(MIN_SCORE, month_score - MONTH_PENALTY):
+        full.unsure = full.score < SURE_SCORE or _has_rival(full, seen)
         return full
     for c in (month, year):
         if c is not None and c.score >= 0:
+            c.unsure = c.precision == "jahr" or c.score < MIN_SCORE or _has_rival(c, seen)
             c.score = max(c.score, MIN_SCORE)  # besser als das Scan-Datum
             return c
     return full
+
+
+def _has_rival(chosen: DateCandidate, seen: list[DateCandidate]) -> bool:
+    """Steht ein anderes Datum fast genauso deutlich da? Bloße Jahreszahlen zählen nicht."""
+    def weight(c: DateCandidate) -> float:
+        return c.score - (MONTH_PENALTY if c.precision == "monat" else 0)
+
+    return any(
+        c.precision != "jahr" and c.score >= MIN_SCORE and weight(c) > weight(chosen) - RIVAL_MARGIN
+        and not c.iso.startswith(chosen.iso) and not chosen.iso.startswith(c.iso)
+        for c in seen)
 
 
 def document_date(pages: list[PageInfo], today: date | None = None) -> tuple[date | None, float]:
