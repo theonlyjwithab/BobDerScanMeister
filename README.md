@@ -22,6 +22,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   sind, die offenen werden neu getrennt und bekommen neue Vorschläge (eigene Korrekturen daran gehen verloren).
   Auch Bobs eigene Texterkennung liest die offenen Seiten dabei neu. „Alles neu analysieren“ in der Warteschlange
   macht das für alle offenen Stapel auf einmal
+- Ist das letzte Dokument abgelegt, schließt sich der Stapel. Die Warteschlange zeigt eine Erfolgsmeldung mit Spruch,
+  „Rückgängig“ und dem Sprung zum nächsten Stapel; sie bleibt stehen, bis du weitergehst
 - Original wandert nach `Eingang\Verarbeitet\YYYY-MM\`, sobald alle Dokumente abgelegt sind
 
 **Vorschläge (Meilenstein 2)**
