@@ -13,6 +13,8 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   fortlaufende Randnummern, Grußformel. Jede Trennstelle hat eine Begründung, unsichere sind markiert
 - Prüf-Vorschau im Browser: trennen ✂, zusammenführen, drehen ⟳, Leerseiten entfernen/zurückholen,
   Großansicht, Felder bearbeiten, Zielpfad live
+- **Zoomen:** Die Touchpad-Geste (oder Strg+Mausrad) vergrößert über den Seiten und in der Großansicht nur das
+  Dokument, nicht die ganze Oberfläche. Mit zwei Fingern wischen verschiebt den Ausschnitt
 - Ablage überschreibt nie (`(2)`, `(3)` …). Die Textebene des Scanners bleibt erhalten (durchsuchbar)
 - **Ablegen rückgängig machen:** „Rückgängig“ in der Meldung nach dem Ablegen oder am abgelegten Dokument
   (fertige Stapel findest du über „Erledigte anzeigen“). Das PDF verschwindet aus dem Archiv, das Dokument ist mit
