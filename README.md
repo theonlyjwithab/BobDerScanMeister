@@ -61,7 +61,7 @@ Alles läuft lokal, kein Dokument verlässt den PC. Anforderungen: siehe [SPEC.m
   Bob unsicher ist (z. B. bei Vorschlägen der KI). Sie bleiben dann zur Kontrolle markiert
 - Hast du einen Absender erst ein paar Mal unkorrigiert abgelegt und änderst ihn dann, gilt der neue Name
   (bis zu 4 Ablagen; danach änderst du ihn im Regel-Editor)
-- **Regel-Editor** in den Einstellungen: ansehen, umbenennen, Kategorie ändern, Einträge löschen,
+- **Regel-Editor** in den Einstellungen (eingeklappt, „Gelernte Regeln“ anklicken): ansehen, umbenennen, Kategorie ändern, Einträge löschen,
   Export/Import (YAML) für einen zweiten PC. Die Regeln liegen in `%LOCALAPPDATA%\BobDerScanmeister\rules.yaml`
 - **Dubletten:** Archiv-Index über alle PDFs im Archiv (auch von Hand abgelegte), Vergleich über die
   Zahlen im Dokument. Warnung, wenn ein Dokument wohl schon abgelegt ist

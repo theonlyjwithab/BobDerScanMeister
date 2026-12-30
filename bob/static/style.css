@@ -260,6 +260,10 @@ html.review-mode { scroll-snap-type: y proximity; scroll-padding-top: calc(var(-
 
 /* Regel-Editor */
 .rules-section { margin-top: 16px; }
+.rules-box { margin: 0 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); padding: 0 18px; }
+.rules-box[open] { padding-bottom: 14px; }
+.rules-box > summary { cursor: pointer; font-weight: 600; padding: 12px 0; }
+.rules-box > summary .muted { font-weight: 400; }
 .muted { color: var(--muted); }
 a.button, label.button {
   display: inline-flex; align-items: center; border: 1px solid var(--line); background: var(--panel); color: var(--text);

@@ -907,6 +907,8 @@ async function showSettings() {
   state.settings = s;
   const ocr = state.status && state.status.ocr_available;
   const ki = (state.status && state.status.ki) || {};
+  // Regeln sind beim Öffnen der Seite eingeklappt; nur beim Neuzeichnen nach dem Speichern bleibt der Zustand
+  const rulesOpen = document.getElementById("rules-box")?.open;
   app.innerHTML = `${setupBanner(true)}
     <div class="page-head"><h1>Einstellungen</h1></div>
     <form id="settings-form" class="settings">
@@ -941,7 +943,8 @@ async function showSettings() {
       <div class="actions"><button class="primary" type="submit">Speichern</button></div>
     </form>
     <section class="settings rules-section">
-      <fieldset><legend>Gelernte Regeln</legend>
+      <details id="rules-box" class="rules-box" ${rulesOpen ? "open" : ""}>
+        <summary>Gelernte Regeln <span id="rules-count" class="muted"></span></summary>
         <p class="muted">Bob lernt beim Ablegen: Schreibweisen und Merkmale (Webadresse, IBAN, USt-IdNr.) eines
           Absenders, seine Kategorie, Betreff-Vorlagen, wo das Datum steht (wenn du es im Scan markierst) und die übliche Seitenzahl je Dokumenttyp (hilft beim Trennen). Hier kannst du alles prüfen, ändern und löschen.
           Archiv-Index für die Dubletten-Suche: ${state.status ? state.status.archive_indexed : 0} Dokumente.</p>
@@ -951,7 +954,7 @@ async function showSettings() {
           <label class="button">Importieren <input type="file" id="rules-import" accept=".yaml,.yml" hidden></label>
         </div>
         <div id="rules-list" class="rules-list"><p class="muted">Lade …</p></div>
-      </fieldset>
+      </details>
     </section>
     <section class="settings program-section" id="program"></section>`;
   renderRules();
@@ -1115,6 +1118,7 @@ async function renderRules(data) {
   const r = data || await guarded(() => api("GET", "/api/rules"));
   if (!r) return;
   state.rules = r;
+  document.getElementById("rules-count").textContent = `(${num(r.senders.length)} Absender)`;
   const filter = (document.getElementById("rules-filter").value || "").toLowerCase();
   const cats = state.settings.categories;
   const chips = (items, kind, name) => items.map((x, i) =>
