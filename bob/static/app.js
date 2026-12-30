@@ -56,7 +56,7 @@ const STATUS_LABEL = {
 
 const state = {
   view: null, status: null, settings: null, senders: {}, batch: null, showDone: false, showDiscarded: false,
-  pending: {}, lightbox: null,
+  pending: {}, lightbox: null, finished: null,
 };
 
 window.addEventListener("hashchange", route);
@@ -79,6 +79,7 @@ function route() {
   else if (h.startsWith("#/einstellungen")) showSettings();
   else if (h.startsWith("#/statistik")) showStats();
   else showQueue();
+  if (state.view !== "queue") state.finished = null;  // Erfolgsmeldung nur, bis man weitergeht
   const nav = h.startsWith("#/einstellungen") ? "settings" : h.startsWith("#/statistik") ? "stats" : "queue";
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("active", a.dataset.nav === nav));
 }
@@ -177,7 +178,7 @@ async function renderQueue() {
       <span class="badge st-${b.status}">${STATUS_LABEL[b.status] || b.status}</span></a></li>`;
   }).join("");
   const open = list.filter((b) => b.status === "fehler" || (b.status === "bereit" && (!b.doc_count || b.filed_count < b.doc_count)));
-  app.innerHTML = `${setupBanner()}
+  app.innerHTML = `${setupBanner()}${finishedCard(list)}
     <div class="page-head">
       <h1>Warteschlange</h1>
       <div class="ph-actions">
@@ -191,6 +192,75 @@ async function renderQueue() {
   document.getElementById("show-done").onchange = (e) => { state.showDone = e.target.checked; renderQueue(); };
   const det = app.querySelector("details.discarded");
   if (det) det.ontoggle = () => { state.showDiscarded = det.open; };
+}
+
+// ---- Stapel fertig: schließen und feiern
+
+const FINISHED_LINES = [
+  "Können wir das ablegen? Jo, wir haben das abgelegt!",
+  "Der Papierstapel hat den Kampf verloren. Nach Punkten und nach Seiten.",
+  "Irgendwo weint gerade ein leerer Aktenordner.",
+  "Selbst der Locher ist beeindruckt, und der hat schon viel durchgemacht.",
+  "Ordnung ist das halbe Leben. Die andere Hälfte hast du jetzt frei.",
+  "Der Schreibtisch darunter war also doch aus Holz.",
+  "Die Büroklammern können sich jetzt entspannen.",
+  "Sauberer als ein frisch geleerter Papierkorb.",
+  "Das Finanzamt wäre stolz. Es sagt es nur nicht.",
+  "Schneller weg als Kekse in der Kaffeeküche.",
+];
+
+/** Vergleichslängen in Metern, aufsteigend. */
+const LENGTHS = [
+  [2, "ein Bett"], [2.74, "eine Tischtennisplatte"], [4, "ein Kleinwagen"], [7.32, "ein Fußballtor"],
+  [8.95, "der Weltrekord im Weitsprung"], [12, "ein Linienbus"], [18, "ein Gelenkbus"], [33, "ein Blauwal"],
+  [50, "ein olympisches Schwimmbecken"], [105, "ein Fußballfeld"],
+];
+
+/** Spruch oder Vergleich zum fertigen Stapel, nie zweimal hintereinander derselbe. */
+function finishedLine(pages) {
+  const lines = [...FINISHED_LINES];
+  const meters = pages * 0.297;  // A4 hochkant aneinandergelegt
+  const than = LENGTHS.filter(([m]) => m < meters).pop();
+  if (than) {
+    const text = `Aneinandergelegt sind das ${num(meters, 1)} Meter Papier. Das ist länger als ${than[1]}.`;
+    lines.push(text, text, text);  // passt genau zu diesem Stapel, darf also öfter kommen
+  }
+  const fresh = lines.filter((l) => l !== state.lastLine);
+  state.lastLine = fresh[Math.floor(Math.random() * fresh.length)];
+  return state.lastLine;
+}
+
+/** Ist alles abgelegt, den Stapel schließen. undoKeys: was „Rückgängig“ in der Erfolgsmeldung zurücknimmt. */
+function closeIfFinished(b, undoKeys) {
+  if (b.status !== "abgelegt") return false;
+  // Inzwischen woanders hingegangen: dort nicht stören
+  if (location.hash !== `#/stapel/${b.id}`) { toast(`${b.filename}: alles abgelegt`, "ok", undoAction(b.id, undoKeys)); return true; }
+  state.finished = {
+    id: b.id, filename: b.filename, docs: b.docs.length, undoKeys,
+    line: finishedLine(b.layout.filter((l) => !l.blank).length),
+  };
+  location.hash = "#/";
+  window.scrollTo(0, 0);
+  return true;
+}
+
+function finishedCard(list) {
+  const f = state.finished;
+  if (!f) return "";
+  const next = list.filter((b) => b.id !== f.id && b.status === "bereit" && b.filed_count < b.doc_count)[0];
+  return `<div class="finished">
+      ${icon("check")}
+      <div class="fin-text">
+        <h2>${f.docs === 1 ? "Geschafft! Das Dokument ist abgelegt." : `Geschafft! ${f.docs === 2 ? "Beide" : `Alle ${f.docs}`} Dokumente sind abgelegt.`}</h2>
+        <p>${esc(f.line)}</p>
+        <div class="fin-actions">
+          ${next ? `<a class="button primary" href="#/stapel/${next.id}" title="${esc(next.filename)}">Nächster Stapel</a>` : ""}
+          <button data-act="undo-finished">${icon("undo")}${f.undoKeys.length === 1 && f.docs > 1 ? "Letztes rückgängig" : "Rückgängig"}</button>
+          <a href="#/stapel/${f.id}" title="${esc(f.filename)}">Stapel ansehen</a>
+        </div>
+      </div>
+      <button class="fin-close" data-act="close-finished" title="Meldung schließen" aria-label="Meldung schließen">${icon("close")}</button>
+    </div>`;
 }
 
 function discardedSection(list) {
@@ -296,6 +366,7 @@ const ICONS = {
   back: '<path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>',
   prev: '<path d="m15 18-6-6 6-6"/>',
   next: '<path d="m9 18 6-6-6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
   close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   undo: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
   rotate: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
@@ -632,12 +703,13 @@ app.addEventListener("submit", async (e) => {
     await saveFields(form);
     const old = Object.fromEntries(state.batch.docs.map((d) => [d.key, d]));
     state.batch = await api("POST", `/api/batches/${state.batch.id}/docs/${key}/file`);
+    refreshStatus();
+    if (closeIfFinished(state.batch, [key])) return;
     const n = state.batch.docs.filter((d) => d.key !== key && !d.filed && old[d.key] &&
       ["date", ...LEARN_FIELDS].some((f) => d[f] !== old[d.key][f])).length;
     toast(n ? `Abgelegt. ${n} weitere${n === 1 ? "s Dokument" : " Dokumente"} angepasst.` : "Abgelegt", "ok", undoAction(state.batch.id, [key]));
     renderBatch();
     focusNextOpen(key);
-    refreshStatus();
   });
 });
 
@@ -651,7 +723,7 @@ function focusForm(form, scroll = true) {
 function focusNextOpen(afterKey) {
   const open = [...app.querySelectorAll("form.fields")].filter((f) => !f.elements.date.disabled);
   const next = open.find((f) => Number(f.dataset.key) > Number(afterKey)) || open[0];
-  if (!next) { toast("Alle Dokumente dieses Stapels sind abgelegt.", "ok"); return; }
+  if (!next) return;
   next.closest("section").scrollIntoView({ behavior: "smooth", block: "start" });
   const empty = ["subject", "category", "sender"].map((n) => next.elements[n]).find((el) => !el.value);
   (empty || next.elements.subject).focus({ preventScroll: true });
@@ -727,6 +799,8 @@ app.addEventListener("click", async (e) => {
       l[page].blank = becomesBlank;
     });
   }
+  if (act === "undo-finished") { const f = state.finished; return f && unfile(f.id, f.undoKeys); }
+  if (act === "close-finished") { state.finished = null; return renderQueue(); }
   if (act === "unfile") return unfile(b.id, [btn.dataset.key]);
   if (act === "file-all") {
     await flushAll();
@@ -734,13 +808,13 @@ app.addEventListener("click", async (e) => {
     if (!res) return;
     const before = new Set(b.docs.filter((d) => d.filed).map((d) => d.key));
     const now = res.batch.docs.filter((d) => d.filed && !before.has(d.key)).map((d) => d.key);
+    refreshStatus();
+    if (closeIfFinished(res.batch, now)) return;
     const undo = now.length ? undoAction(b.id, now) : null;
     state.batch = res.batch;
     const failed = Object.keys(res.errors).length;
     if (failed) toast(`${failed} Dokument(e) nicht abgelegt: ${[...new Set(Object.values(res.errors))].join("; ")}`, "error", undo);
-    else toast("Alle Dokumente abgelegt", "ok", undo);
     renderBatch();
-    refreshStatus();
   }
   if (act === "discard") {
     if (!confirm("Stapel verwerfen? Die Scan-Datei wird in den Unterordner 'Verworfen' verschoben. " +

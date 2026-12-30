@@ -70,6 +70,18 @@ main { max-width: 1500px; margin: 0 auto; padding: 20px 24px 80px; }
 .banner.warn { background: var(--warn-soft); border-color: #f3d19c; color: var(--text); }
 .banner.error { background: #fdecea; border-color: #f5c2bd; }
 
+/* Stapel fertig */
+.finished { display: flex; align-items: flex-start; gap: 16px; background: #e9f6ec; border: 1px solid #b5dfc0;
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: 20px; }
+.finished > .ic { flex: none; width: 36px; height: 36px; padding: 7px; border-radius: 50%; background: var(--ok); color: white; }
+.fin-text { flex: 1; min-width: 0; }
+.fin-text h2 { margin: 0 0 4px; font-size: 1.15rem; }
+.fin-text p { margin: 0 0 14px; }
+.fin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+a.button { padding: 7px 14px; border-radius: 6px; text-decoration: none; }
+a.button.primary { background: var(--accent); color: white; }
+.fin-close { background: none; border: 0; padding: 4px; color: var(--muted); }
+
 /* Warteschlange */
 .batch-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .batch-item {
