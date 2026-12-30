@@ -397,7 +397,7 @@ function fieldsForm(d, filed, readonly = filed) {
   const dis = readonly ? "disabled" : "";
   const err = d.errors || {};
   return `<form class="fields" data-key="${d.key}" autocomplete="off">
-    <div class="date-field"><label>Datum
+    <div class="date-field"><label class="${dateUnsure(d, filed) ? "unsure" : ""}">Datum
       <input data-date="text" value="${esc(dateText(d.date))}" placeholder="TT.MM.JJJJ, MM.JJJJ oder JJJJ" ${dis}></label>
       <input name="date" value="${esc(d.date)}" hidden ${dis}>
       ${readonly ? "" : `<div class="date-tools">
@@ -416,10 +416,7 @@ function fieldsForm(d, filed, readonly = filed) {
       </select>
       ${hintFor(d, "category", filed)}
     </label>
-    ${d.date_source === "scan" && !filed ? `<small class="warn span2">Kein Datum im Dokument gefunden, Scan-Datum eingesetzt. Bitte prüfen.</small>` : ""}
-    ${d.date_source === "monat" && !filed ? `<small class="muted span2">Im Dokument stehen nur Monat und Jahr.</small>` : ""}
-    ${d.date_source === "jahr" && !filed ? `<small class="warn span2">Im Dokument steht nur eine Jahreszahl. Bitte prüfen.</small>` : ""}
-    ${filed ? "" : dateRuleHint(d)}
+    ${dateHint(d, filed)}
     <label class="span2 ${unsureCls(d, "subject", filed)}">Betreff
       <input name="subject" value="${esc(d.subject)}" maxlength="80" placeholder="2–5 Wörter, z. B. Stromabrechnung 2026" ${dis}>
       ${hintFor(d, "subject", filed)}
@@ -437,14 +434,30 @@ function fieldsForm(d, filed, readonly = filed) {
   </form>`;
 }
 
-/** Woher das Datum kommt, wenn es markiert oder nach einer gelernten Markierung gefunden wurde. */
-function dateRuleHint(d) {
-  const where = esc((d.hints || {}).date);
-  if (d.date_source === "regel") return `<small class="muted span2">Gelernt: Datum ${where}.</small>`;
-  if (d.date_source === "stelle") return `<small class="warn span2">Datum an der gelernten Stelle gefunden. Bitte prüfen.</small>`;
-  if (d.date_source !== "markiert") return "";
-  return d.date_mark ? `<small class="muted span2">Im Scan markiert. Beim Ablegen merkt sich Bob: Datum ${where}.</small>`
-    : `<small class="warn span2">Im Scan markiert. Bob kann sich diese Stelle aber nicht merken.</small>`;
+/** Herkunft des Datums, bei der es zu prüfen ist: das Feld wird dann wie die anderen unsicheren markiert. */
+const DATE_UNSURE = {
+  scan: "Kein Datum im Dokument gefunden, Scan-Datum eingesetzt · bitte prüfen",
+  unsicher: "Datum nicht eindeutig erkannt · bitte prüfen",
+  jahr: "Im Dokument steht nur eine Jahreszahl · bitte prüfen",
+  stelle: "Datum an der gelernten Stelle gefunden · bitte prüfen",
+};
+
+const dateUnsure = (d, filed) => !filed && d.date_source in DATE_UNSURE;
+
+/** Hinweis unter dem Datum: warum es zu prüfen ist oder woher es kommt. */
+function dateHint(d, filed) {
+  if (filed) return "";
+  const where = (d.hints || {}).date;
+  let text = DATE_UNSURE[d.date_source] || "";
+  let warn = !!text;
+  if (d.date_source === "monat") text = "Im Dokument stehen nur Monat und Jahr.";
+  if (d.date_source === "regel") text = `Gelernt: Datum ${where}.`;
+  if (d.date_source === "markiert") {
+    warn = !d.date_mark;
+    text = warn ? "Im Scan markiert. Bob kann sich diese Stelle aber nicht merken."
+      : `Im Scan markiert. Beim Ablegen merkt sich Bob: Datum ${where}.`;
+  }
+  return text ? `<small class="hint date-hint span2 ${warn ? "warn" : ""}">${esc(text)}</small>` : "";
 }
 
 function unsureCls(d, field, filed) {
@@ -535,7 +548,12 @@ function syncForm(form, d) {
       el.dataset.synced = value;
       if (f === "date") form.querySelector('[data-date="text"]').value = dateText(value);
     }
-    if (f === "date") continue;
+    if (f === "date") {
+      form.querySelector(".date-field label").classList.toggle("unsure", dateUnsure(d, false));
+      form.querySelector(".date-hint")?.remove();
+      form.elements.category.closest("label").insertAdjacentHTML("afterend", dateHint(d, false));
+      continue;
+    }
     const label = el.closest("label");
     label.classList.toggle("unsure", (d.unsure || []).includes(f));
     label.querySelector("small.hint")?.remove();
