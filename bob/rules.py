@@ -19,6 +19,7 @@ import os
 import re
 import threading
 from dataclasses import asdict, dataclass, field
+from difflib import SequenceMatcher
 
 import yaml
 
@@ -104,6 +105,8 @@ class Rules:
         entry = r.subjects.get(doc_type or ANY_TYPE)
         if not entry or (not doc_type and entry.get("count", 0) < ANY_TYPE_MIN_COUNT):
             return None
+        if is_name(entry["template"], [r.name, *r.aliases]):
+            return None  # früher aus Versehen gelernt: der Absender ist kein Betreff
         return fill_template(entry["template"], ctx)
 
     def date_rule(self, sender: str, doc_type: str) -> dict | None:
@@ -143,7 +146,7 @@ class Rules:
         # und eine feste Vorlage würde Abweichungen überdecken (z. B. "Anmeldung" statt "Abmeldung").
         changed = (final.get("subject") or "").strip() != (auto.get("subject") or "").strip()
         template = make_template(final.get("subject", ""), auto.get("ctx") or {}) if changed else None
-        if template:
+        if template and not is_name(template, [name, raw, rule.name, *rule.aliases]):
             key = auto.get("doc_type") or ANY_TYPE
             entry = rule.subjects.get(key)
             if entry and entry["template"] == template:
@@ -243,6 +246,48 @@ def _ocr_key(s: str) -> str:
     k = re.sub(r"[^a-z0-9äöüß|]+", "", (s or "").lower())
     k = k.translate(str.maketrans("1i|05äöü", "lllosaou"))
     return k.replace("rn", "m").replace("vv", "w")
+
+
+# Wörter, die einen Absendernamen nicht zum Betreff machen ("Ihre Telekom GmbH", "Schreiben der Telekom")
+NO_TOPIC = set("""gmbh mbh ag kg co ohg gbr ug se eg e v ev kgaa kdör inc ltd haftungsbeschränkt www de com
+    der die das des den dem für und von vom zu zur zum im in am an auf mit bei
+    ihr ihre ihrer ihren firma absender schreiben brief""".split())
+
+
+def is_name(subject: str, names: list[str]) -> bool:
+    """Ist der Betreff genau einer der Namen (bis auf Satzzeichen und Lesefehler)?"""
+    key = _ocr_key(subject)
+    return bool(key) and any(_ocr_key(n) == key for n in names)
+
+
+def only_sender(subject: str, names: list[str]) -> bool:
+    """Nennt der Betreff nur den Absender, ganz oder in Teilen, und kein Thema?
+
+    "Telekom" oder "Telekom 2025" bei "Telekom Deutschland GmbH": ja; "Telekom Mobilfunkrechnung": nein.
+    """
+    if is_name(subject, names):
+        return True
+    words = [w for w in _norm(subject).split() if w not in NO_TOPIC and not w.isdigit()]
+    if not words:
+        return False
+    keys = [_ocr_key(w) for w in words]
+    for name in names:
+        all_words = _norm(name).split()
+        parts = [w for w in all_words if w not in NO_TOPIC]
+        name_keys = [_ocr_key(w) for w in parts]
+        if name_keys and "".join(keys) == "".join(name_keys):
+            return True
+        # Abkürzung: "KIT" für "Karlsruher Institut für Technologie", "LfF" für "Landesamt für Finanzen"
+        abbreviations = ["".join(w[0] for w in ws) for ws in (all_words, parts)]
+        name_keys += [_ocr_key(a) for a in abbreviations if len(a) >= 3]
+        if all(_like_any(k, name_keys) for k in keys):
+            return True
+    return False
+
+
+def _like_any(key: str, others: list[str]) -> bool:
+    return any(key == o or (min(len(key), len(o)) >= OCR_KEY_MIN and SequenceMatcher(None, key, o).ratio() >= 0.85)
+               for o in others)
 
 
 def extract_identifiers(text: str) -> set[str]:

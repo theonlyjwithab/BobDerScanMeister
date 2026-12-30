@@ -297,6 +297,8 @@ def resuggest(exclude: tuple[int, str] | None = None, hints: bool = False,
                         changed_here = True
                     if renamed and (not r.sender or "sender" in r.unsure) and _follow_rename(d, *renamed, learned):
                         changed_here = True
+                    if _drop_sender_subject(d, doc_pages, learned):
+                        changed_here = True
                     return changed_here, r.doc_type
 
                 doc_changed, doc_type = refresh()
@@ -380,6 +382,29 @@ def _follow_rename(d: dict, old: str, new: str, learned: rules.Rules) -> bool:
         if f not in d.setdefault("unsure", []):
             d["unsure"].append(f)
     return True
+
+
+def _drop_sender_subject(d: dict, pages: list[PageInfo], learned: rules.Rules) -> bool:
+    """Nennt der vorgeschlagene Betreff nur den (inzwischen anderen) Absender, einen besseren suchen oder leeren."""
+    source = d.get("hints", {}).get("subject", "")
+    if "subject" in d.get("edited", []) or not source.startswith(("Überschrift", "Betreffzeile", "KI")):
+        return False
+    names = _sender_names(d.get("sender", ""), learned)
+    if not rules.only_sender(d.get("subject", ""), names):
+        return False
+    d["subject"], hint = recognize.free_subject(pages[0], names) or ("", "")
+    d["hints"].pop("subject")
+    if hint:
+        d["hints"]["subject"] = hint
+    d.setdefault("auto", {})["subject"] = d["subject"]  # neuer Vorschlag, keine Eingabe: nicht als Vorlage lernen
+    if "subject" not in d.setdefault("unsure", []):
+        d["unsure"].append("subject")
+    return True
+
+
+def _sender_names(sender: str, learned: rules.Rules) -> list[str]:
+    rule = learned.find(sender)
+    return [n for n in (sender, *([rule.name, *rule.aliases] if rule else [])) if n]
 
 
 def _ki_count(layout: list[dict], docs: dict[str, dict]) -> int:
@@ -471,6 +496,8 @@ def set_fields(batch_id: int, key: str, values: dict) -> dict:
                 if k == "date":
                     doc["date_source"] = "nutzer"
                     doc.pop("date_mark", None)  # von Hand geändert: die Markierung gilt nicht mehr
+                if k == "sender":
+                    _drop_sender_subject(doc, [PageInfo.from_dict(b["pages"][doc["pages"][0]])], rules.load())
         db.update(batch_id, docs=b["docs"])
         return db.get(batch_id)
 
@@ -936,8 +963,12 @@ def ki_step(batch_id: int) -> None:
             # inzwischen abgelegt oder umgebaut: ein umgebautes Dokument kommt beim nächsten Schritt erneut dran
             db.update(batch_id, ki_pending=_ki_count(b["layout"], b["docs"]))
             return
-        for f in FIELDS:
+        learned = rules.load()
+        for f in FIELDS:  # der Absender kommt zuerst: am Betreff wird er schon gebraucht
             new = res.get(f, "")
+            if f == "subject" and rules.only_sender(new, [n for s_ in (res.get("sender", ""), d.get("sender", ""))
+                                                          for n in _sender_names(s_, learned)]):
+                continue                        # der Absender ist kein Betreff
             if not new or f in d.get("edited", []) or f not in d.get("unsure", []):
                 continue
             if f == "sender" and _same_name(new, d.get("old_sender", "")):
@@ -950,6 +981,7 @@ def ki_step(batch_id: int) -> None:
             else:
                 d[f] = new
                 d.setdefault("hints", {})[f] = "KI"
+        _drop_sender_subject(d, [pages[i] for i in d["pages"]], learned)
         d["ki"] = state
         db.update(batch_id, docs=b["docs"], ki_pending=_ki_count(b["layout"], b["docs"]))
 
