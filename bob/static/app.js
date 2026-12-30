@@ -56,7 +56,7 @@ const STATUS_LABEL = {
 
 const state = {
   view: null, status: null, settings: null, senders: {}, batch: null, showDone: false, showDiscarded: false,
-  pending: {}, lightbox: null, finished: null,
+  pending: {}, lightbox: null, zoom: {}, finished: null,
 };
 
 window.addEventListener("hashchange", route);
@@ -314,6 +314,7 @@ function renderBatch() {
   const b = state.batch;
   if (!b || state.view !== "batch") return;
   const scroll = window.scrollY;
+  rememberStrips();
   const head = `<div class="review-head">
       <a href="#/" class="back" title="Zurück zur Warteschlange">${icon("back")}<span>Warteschlange</span></a>
       <div class="rh-title"><h1 title="${esc(b.filename)}">${esc(b.filename)}</h1>
@@ -354,8 +355,79 @@ function renderBatch() {
        <p class="empty">Keine Inhaltsseiten erkannt. Hole eine Seite mit ${icon("undo")} zurück, falls sie nicht leer ist.</p></div></section>` : "";
   app.innerHTML = head + discardedNote + dup + archiveWarn + `<div class="docs">${sections}${orphanHtml}</div>`;
   updateHead();
+  restoreStrips();
   window.scrollTo(0, scroll);
 }
+
+// ---- Zoomen mit der Touchpad-Geste: nur die Seiten, nicht die ganze Oberfläche
+
+const MAX_ZOOM = 5;
+
+/** Neuer Zoom nach einem Schritt. Der Browser meldet die Zwei-Finger-Geste als Mausrad mit Strg. */
+function zoomStep(z, e) {
+  const delta = e.deltaMode ? e.deltaY * 16 : e.deltaY; // Firefox zählt beim Mausrad in Zeilen
+  const next = z * Math.exp(-Math.max(-25, Math.min(25, delta)) * 0.01);
+  return next < 1.02 ? 1 : Math.min(MAX_ZOOM, next);
+}
+
+/** Lädt das Seitenbild feiner nach; bis es da ist, bleibt das bisherige stehen. */
+function sharpen(img) {
+  const src = img.getAttribute("src");
+  const fine = src.replace("?w=1100", "?w=1600");
+  if (fine === src || img.dataset.fine === fine) return;
+  img.dataset.fine = fine;
+  const pre = new Image();
+  pre.onload = () => { if (img.getAttribute("src") === src) img.src = fine; };
+  pre.src = fine;
+}
+
+const stripKey = (strip) => `${state.batch.id}:${strip.closest("section.doc").dataset.key || ""}`;
+
+function setStripZoom(strip, z) {
+  strip.classList.toggle("zoomed", z > 1);
+  strip.style.setProperty("--zoom", z);
+}
+
+/** Zoom und Ausschnitt überstehen das Neuzeichnen, z. B. wenn ein Vorschlag der KI eintrifft. */
+function rememberStrips() {
+  app.querySelectorAll(".strip.zoomed").forEach((s) => {
+    const kept = state.zoom[s.dataset.zoomKey];
+    if (kept) Object.assign(kept, { left: s.scrollLeft, top: s.scrollTop });
+  });
+}
+
+function restoreStrips() {
+  app.querySelectorAll(".strip").forEach((s) => {
+    const kept = state.zoom[s.dataset.zoomKey = stripKey(s)];
+    if (!kept) return;
+    setStripZoom(s, kept.z);
+    s.scrollLeft = kept.left;
+    s.scrollTop = kept.top;
+  });
+}
+
+app.addEventListener("wheel", (e) => {
+  const strip = e.ctrlKey && e.target.closest(".strip");
+  if (!strip) return;
+  e.preventDefault();
+  const old = state.zoom[strip.dataset.zoomKey]?.z || 1;
+  const z = zoomStep(old, e);
+  if (z === old) return;
+  // Die Stelle unter dem Mauszeiger bleibt, wo sie ist
+  const away = (t) => { const r = t.getBoundingClientRect(); return Math.max(r.left - e.clientX, e.clientX - r.right, 0); };
+  const thumb = [...strip.querySelectorAll(".thumb")].reduce((a, t) => (away(t) < away(a) ? t : a));
+  const r = thumb.getBoundingClientRect();
+  const fx = (e.clientX - r.left) / r.width;
+  const fy = (e.clientY - r.top) / r.height;
+  setStripZoom(strip, z);
+  const n = thumb.getBoundingClientRect();
+  strip.scrollLeft += n.left + fx * n.width - e.clientX;
+  strip.scrollTop += n.top + fy * n.height - e.clientY;
+  if (z > 1) {
+    state.zoom[strip.dataset.zoomKey] = { z, left: strip.scrollLeft, top: strip.scrollTop };
+    sharpen(thumb.querySelector("img"));
+  } else delete state.zoom[strip.dataset.zoomKey];
+}, { passive: false });
 
 /** Einfache Strichsymbole (24er Raster), Farbe folgt dem Text. */
 const ICONS = {
@@ -852,9 +924,49 @@ app.addEventListener("click", async (e) => {
 // ------------------------------------------------------------------ Großansicht
 
 const lb = document.getElementById("lightbox");
+const lbView = { z: 1, x: 0, y: 0 }; // Zoom und Verschiebung der gezeigten Seite
+
+function resetLightboxZoom() {
+  Object.assign(lbView, { z: 1, x: 0, y: 0 });
+}
+
+function applyLightboxView() {
+  const rot = state.batch.layout[state.lightbox].rotate || 0;
+  lb.querySelector("img").style.transform =
+    `translate(${lbView.x}px, ${lbView.y}px) scale(${lbView.z}) rotate(${rot}deg)${rot % 180 ? " scale(0.72)" : ""}`;
+  lb.classList.toggle("zoomed", lbView.z > 1);
+}
+
+// Touchpad-Geste zoomt die Seite, Wischen mit zwei Fingern (oder das Mausrad) verschiebt sie
+lb.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (!lb.querySelector(".lb-box").hidden) return; // gerade wird ein Rahmen gezogen
+  const img = lb.querySelector("img");
+  const r = img.getBoundingClientRect();
+  const old = lbView.z;
+  if (e.ctrlKey) {
+    const z = zoomStep(old, e);
+    const px = e.clientX - (r.left + r.width / 2 - lbView.x);
+    const py = e.clientY - (r.top + r.height / 2 - lbView.y);
+    lbView.x = px - (px - lbView.x) * z / old;
+    lbView.y = py - (py - lbView.y) * z / old;
+    lbView.z = z;
+    if (z > 1) sharpen(img);
+  } else {
+    const unit = e.deltaMode ? 16 : 1;
+    lbView.x -= e.deltaX * unit;
+    lbView.y -= e.deltaY * unit;
+  }
+  // Nicht weiter als bis kurz hinter den Seitenrand schieben
+  const limit = (v, size, room) => { const m = lbView.z > 1 ? Math.max(0, (size - room) / 2 + 80) : 0; return Math.max(-m, Math.min(m, v)); };
+  lbView.x = limit(lbView.x, r.width * lbView.z / old, innerWidth);
+  lbView.y = limit(lbView.y, r.height * lbView.z / old, innerHeight);
+  applyLightboxView();
+}, { passive: false });
 
 function openLightbox(page, marking = false) {
   state.lightbox = page;
+  resetLightboxZoom();
   lb.hidden = false;
   setMarking(marking);
 }
@@ -875,10 +987,11 @@ function setMarking(on) {
 function showLightboxPage() {
   const b = state.batch;
   const i = state.lightbox;
-  const rot = b.layout[i].rotate || 0;
   const img = lb.querySelector("img");
+  delete img.dataset.fine;
   img.src = `/api/batches/${b.id}/pages/${i}.png?w=1100`;
-  img.style.transform = `rotate(${rot}deg)${rot % 180 ? " scale(0.72)" : ""}`;
+  applyLightboxView();
+  if (lbView.z > 1) sharpen(img);
   const doc = markableDoc();
   lb.querySelector(".lb-mark").hidden = !doc;
   if (!doc) lb.classList.remove("marking");
@@ -902,6 +1015,7 @@ lb.addEventListener("click", (e) => {
 function stepLightbox(delta) {
   const n = state.batch.layout.length;
   state.lightbox = Math.max(0, Math.min(n - 1, state.lightbox + delta));
+  resetLightboxZoom();
   setMarking(lb.classList.contains("marking") && !!markableDoc());
 }
 

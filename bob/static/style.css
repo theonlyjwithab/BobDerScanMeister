@@ -169,6 +169,12 @@ html.review-mode { scroll-snap-type: y proximity; scroll-padding-top: calc(var(-
 .review-mode .page.blank { align-self: center; height: auto; }
 .review-mode .page.blank .thumb { height: 120px; width: auto; }
 .review-mode .cut { flex: none; height: 80px; }
+/* Mit der Touchpad-Geste vergrößert: Seiten wachsen, der Bereich selbst bleibt gleich groß */
+.review-mode .strip.zoomed { overflow-y: auto; overscroll-behavior-x: contain; }
+.review-mode .strip.zoomed .page { height: calc(100% * var(--zoom)); }
+.review-mode .strip.zoomed .page.blank { align-self: safe center; height: auto; }
+.review-mode .strip.zoomed .page.blank .thumb { height: calc(120px * var(--zoom)); }
+.strip.zoomed .thumb img { width: 100%; height: 100%; object-fit: contain; transition: none; }
 .page.blank .page-actions { top: 2px; right: 2px; }
 .page figcaption { font-size: .8rem; color: var(--muted); text-align: center; margin-top: 3px; }
 .page-actions { position: absolute; top: 6px; right: 6px; display: none; gap: 4px; }
@@ -220,13 +226,19 @@ html.review-mode { scroll-snap-type: y proximity; scroll-padding-top: calc(var(-
 }
 .lightbox[hidden] { display: none; }
 .lightbox figure { margin: 0; display: flex; flex-direction: column; align-items: center; max-height: 96vh; }
-.lightbox img { max-height: 90vh; max-width: 80vw; background: white; transition: transform .15s; }
+.lightbox img { max-height: 90vh; max-width: 80vw; background: white; }
 .lightbox figcaption { color: #dfe4ea; margin-top: 8px; }
 .lightbox button {
   width: 52px; height: 52px; padding: 0; border-radius: 50%; border: none; font-size: 1.6rem;
   background: rgba(255,255,255,.12); color: white;
 }
 .lightbox button:hover { background: rgba(255,255,255,.24); }
+/* Vergrößerte Seite liegt unter den Knöpfen; dunkler Grund, damit sie auf Weiß erkennbar bleiben */
+.lightbox button, .lightbox figcaption, .lb-box { z-index: 1; }
+.lightbox.zoomed button { background: rgba(29, 36, 48, .8); }
+.lightbox.zoomed button:hover { background: rgba(29, 36, 48, .95); }
+.lightbox.zoomed.marking .lb-mark { background: var(--accent); }
+.lightbox.zoomed figcaption { background: rgba(29, 36, 48, .8); padding: 2px 12px; border-radius: 999px; }
 .lightbox .lb-mark {
   position: absolute; top: 24px; left: 24px; width: auto; height: auto; padding: 8px 16px; border-radius: 999px; font-size: .95rem;
 }
