@@ -74,7 +74,7 @@ Pro Dokument werden ermittelt:
 
 | Feld | Herkunft | Rückfall |
 |---|---|---|
-| **Dokumentdatum** | Datum im Brief (bevorzugt oben rechts, nach „Datum:“, „vom“ usw.; Geburtsdaten, Zeiträume u. Ä. werden ignoriert). Nur Monat und Jahr („02/2023“) oder nur das Jahr wird so übernommen | Scan-Datum, **auffällig markiert** |
+| **Dokumentdatum** | Datum im Brief (bevorzugt oben rechts, nach „Datum:“, „vom“ usw.; Geburtsdaten, Zeiträume u. Ä. werden ignoriert). Nur Monat und Jahr („02/2023“) oder nur das Jahr wird so übernommen | Scan-Datum, **auffällig markiert**; ebenso ein Datum, das nur irgendwo im Text steht oder neben einem fast gleich deutlichen anderen |
 | **Absender** | Regeln (Name, IBAN, USt-ID, E-Mail-Domain, Telefonnummer), sonst KI | „Unbekannt“, markiert |
 | **Kategorie** | Regel „Absender → Kategorie“, sonst KI (Auswahl nur aus der Kategorienliste) | „Sonstiges“ |
 | **Betreff** | Regel/Vorlage für den Absender, sonst KI. **2–5 Wörter**, z. B. „Stromabrechnung 2026“ | – (muss eingegeben werden) |

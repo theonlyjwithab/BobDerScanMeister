@@ -198,8 +198,10 @@ def auto_fields(pages: list[PageInfo], scan_date: str) -> dict[str, Any]:
     if found is None or found.score < fieldrules.MIN_SCORE:
         values: dict[str, Any] = {"date": scan_date, "date_source": "scan"}
     else:
-        values = {"date": found.iso,
-                  "date_source": "dokument" if found.precision == "tag" else found.precision}
+        source = "dokument" if found.precision == "tag" else found.precision
+        if found.unsure and source != "jahr":
+            source = "unsicher"
+        values = {"date": found.iso, "date_source": source}
     known, learned = archive.known_senders(s.archive_dir), rules.load()
     r = recognize.recognize(pages, s.categories, known, learned, doc_year=d.year if d else None)
     by_rule = _date_by_rule(pages, learned.date_rule(r.sender, r.doc_type))

@@ -115,6 +115,23 @@ def test_date_is_only_as_precise_as_the_document(tmp_path, line, value, source):
     assert (f["date"], f["date_source"]) == (value, source)
 
 
+@pytest.mark.parametrize("lines, value, source", [
+    # nur im Fließtext
+    ([(60, 250, "Ihr Anruf am 14.03.2026 bei uns")], "2026-03-14", "unsicher"),
+    # zwei gleich deutliche Angaben
+    ([(400, 150, "14.03.2026"), (400, 170, "17.03.2026")], "2026-03-14", "unsicher"),
+    ([(60, 250, "Abrechnung 02/2023"), (60, 270, "Abrechnung 03/2023")], "2023-02", "unsicher"),
+    # dasselbe Datum zweimal, passender Monat oder deutlich schwächere Angabe daneben
+    ([(400, 150, "14.03.2026"), (400, 170, "14.03.2026")], "2026-03-14", "dokument"),
+    ([(400, 150, "14.03.2026"), (400, 170, "Abrechnung 03/2026")], "2026-03-14", "dokument"),
+    ([(400, 150, "Datum: 14.03.2026"), (60, 300, "Ihr Anruf am 10.03.2026 bei uns")], "2026-03-14", "dokument"),
+])
+def test_ambiguous_date_is_marked(tmp_path, lines, value, source):
+    pdf = make_letter_pdf(tmp_path / "brief.pdf", [lines])
+    f = service.auto_fields(analyze(pdf), "2026-12-15")
+    assert (f["date"], f["date_source"]) == (value, source)
+
+
 def test_rotation_from_text_direction():
     assert suggest_rotation({(1, 0): 500, (0, -1): 8}) == 0
     assert suggest_rotation({(-1, 0): 400}) == 180
